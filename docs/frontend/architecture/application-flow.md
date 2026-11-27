@@ -90,7 +90,7 @@ Lands on `/superadmin-dashboard` → `SuperAdminDashboard`:
 | Initial section | `useState<ActiveSection>('role-management')` | **Role Management** panel is shown first (comment: "Dashboard is no longer in the menu"). |
 | Role from storage | `loggedInRole = sessionStorage.userRole || 'superadmin'` | Missing role defaults to superadmin. |
 | Years | `useEffect([])` → `GET {AIMARKING}/get-year-data` | `headerYears`; first year auto-selected into `headerSelectedYearCode`. |
-| Cycles | `useEffect([headerSelectedYearCode])` → `GET {AIMARKING}/get-cycle-data?YearCode=…` | `headerCycles`; first cycle auto-selected. |
+| Cycles | `useEffect([headerSelectedYearCode])` → `GET {AIMARKING}/get-cycle-info?YearCode=…&CycleTypeId=0` | `headerCycles` (cycle **types** - Annual/Semi-Annual/Quarterly - mapped onto the same `{cycleid, cyclename, cyclecode}` shape the old `get-cycle-data` call used); first type auto-selected. |
 | Organisations | `useEffect([isAdmin])` → `GET {AIMARKING}/organization-details?CustCode=ICME` (skipped for admin) | `organizations`; first org's `organizationid` → `selectedOrg`. |
 | Menu | `allNavItems` | Role Management, Config Settings, Subject & Question, Marks Schema. |
 | Header | `displayName` from `userInfo.username` → `username` → `'Super Admin'` | Avatar menu with **Logout**. |
@@ -113,7 +113,8 @@ Lands on `/subject-dashboard` → `SubjectDashboard`:
 |---|---|---|
 | Restore context | `useEffect([selected])` reads `yearcode`/`yearCode`, `cyclecode`/`cycleCode` | Restores last Year/Cycle if present. |
 | Years | `fetchYears()` → `GET {AIMARKING}/get-year-data` | First year auto-selected. Because `USE_MOCK_DATA_WHILE_BACKEND_IN_DEV = true`, an empty response **or a failed request** shows **mock data** (`MOCK_YEARS`; the same applies to cycles via `MOCK_CYCLES_BY_YEAR` and subjects via `MOCK_SUBJECTS_BY_CYCLE`). |
-| Cycles | `useEffect([selectedYearCode])` → `fetchCycles()` → `GET {AIMARKING}/get-cycle-data` | Cycle cards. |
+| Cycles | `useEffect([selectedYearCode])` → `fetchCycles()`, which first awaits the workflow config (`get-config-info`) for a configured `CycleTypeId`, then always calls `GET {AIMARKING}/get-cycle-info?YearCode&CycleTypeId=<id, or 0 if none configured>` - `get-cycle-data` is no longer called from here at all | Cycle cards. No response shape from `get-cycle-info` carries `subjectcount`, so cards always show as "Yet to Active". |
+| Cycle type bootstrap | Clicking a card when `CycleTypeId=0` was used (cards are Annual/Semi-Annual/Quarterly, not real cycles) → `saveCycleTypeSelection()` → `POST {AIMARKING}/save-config-info` (existing `configSetting` + new `CycleTypeId`/`cycleCode`), then `fetchCycles()` again | That type becomes "configured" for the rest of the session; the same year now shows its real cycles instead of the type list. |
 | Subjects | `handleCycleSelect` → `fetchSubjectsForCycle()` → `GET {AIMARKING}/get-subject-data` | Subject cards. |
 | Tokens | `fetchTokens()` → `GET {AIMARKING}/list-workspace` | `totalTokens` → tokens button in `HeaderAccountControls`. |
 | Workflow config | `fetchWorkflowConfig()` → `GET {AIMARKING}/get-config-info` | `allWorkflowStagesEnabled` → shows/hides *Student Export*. |

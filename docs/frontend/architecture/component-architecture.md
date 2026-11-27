@@ -18,7 +18,7 @@ SuperAdminDashboard ─ activeSection 'dashboard' (no menu item) ─▶ SubjectD
 SuperAdminDashboard ─ imports SandboxDashboard but never renders it
 ```
 
-- **Shared building blocks** are thin: shadcn/ui primitives, one shared header control (`HeaderAccountControls`), the `components/ocr` set, and one icon.
+- **Shared building blocks** are thin: shadcn/ui primitives, one shared header control (`HeaderAccountControls`), one shared left-nav sidebar (`EvalNavSidebar`, used by `OCREvaluation` and `SubjectDashboard`), the `components/ocr` set, and one icon.
 
 Styling: Tailwind utility classes inline (`className`), design tokens as CSS variables in `src/index.css`, theme extension in `tailwind.config.ts`, and `cn()` from `src/lib/utils.ts` to merge classes.
 
@@ -73,6 +73,7 @@ Native HTML elements are also used where a primitive exists — e.g. `Register.t
 | Component | Props / API | Used by | Status |
 |---|---|---|---|
 | `HeaderAccountControls` | `displayName`, `tokenCount`, `onLogout`, `showLogout = true` | `OCREvaluation`, `SubjectDashboard` | Live. Tokens dropdown (shows `tokenCount.toLocaleString()`), avatar menu with name, e-mail (from `sessionStorage.userInfo.email/gmail/emailId/emailid`), Logout. |
+| `EvalNavSidebar` | `expanded`, `onToggleExpanded`, `active`, `onCycleListClick?`, `cycleTab?`, `onSubjectsClick?`, `subjectTab?`, `onWorkspacesClick?`, `workspaceOpened?`, `workspaceLabel?` | `OCREvaluation` (Workspaces screen; does not pass `onSubjectsClick`), `SubjectDashboard` (Subjects/"Cycle page" screen) | Live. Collapsible left nav with up to four items in `OCREvaluation` today: a plain "Cycle" link (→ Year/Cycle picker, mirrors the breadcrumb's own "Cycle" crumb), the selected cycle's tab (→ this cycle's Subjects grid), the selected subject's tab, and - once a workspace is opened - the opened workspace's own name (via `workspaceLabel`) instead of the literal word "Workspaces". Only one of the two is highlighted at a time: the subject tab hands the highlight off to the workspace item once one is opened, becoming a plain link back to the workspace list itself. `onSubjectsClick` (a generic "Subjects" item) remains supported by the component but is currently unused by either caller. An item is omitted unless it is the active one or a handler/label is supplied for it. Renders `null` entirely if no item has anywhere to go (e.g. bare `/ocr-evaluation` Standalone Mode). |
 | `icons/AudiotrackOutlinedIcon` | SVG props | `OCREvaluation` | Live. |
 | `ocr/ScriptExtractorPanel` | segment (`ExtractorSegment`) and callbacks | `StandaloneOCREvaluation` | Live (inside the OCR popup). Calls `runExtraction()` → `POST {VITE_AIAPPS_API_BASE}/AITranscription/extract`. |
 | `ocr/ExtractionControls` (+ `CategoryDropdown`) | `subject`, `onSubjectChange`, `options`, `onOptionsChange`, `onExtract`, `isRunning`, `disabled`, `showButton` | `ScriptExtractorPanel` | Live. |

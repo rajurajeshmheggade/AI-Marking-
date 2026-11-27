@@ -50,8 +50,8 @@ export function HeaderAccountControls({
         <DropdownMenuTrigger asChild>
           <button
             type="button"
-            title="Tokens Usages"
-            aria-label="Tokens Usages"
+            title="Token usage"
+            aria-label="Token usage"
             className="h-9 w-9 shrink-0 rounded-full bg-purple-50 border border-purple-200 flex items-center justify-center transition-all outline-none hover:bg-purple-100 hover:border-purple-500 hover:ring-2 hover:ring-purple-200 focus-visible:ring-2 focus-visible:ring-purple-300"
           >
             <Sparkles className="h-4 w-4 text-purple-500" />
@@ -59,7 +59,7 @@ export function HeaderAccountControls({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-52">
           <div className="px-2 py-1.5">
-            <p className="text-xs text-slate-500">Tokens Usages</p>
+            <p className="text-xs text-slate-500">Token Usage</p>
             <p className="text-base font-semibold text-purple-600">{(tokenCount || 0).toLocaleString()}</p>
           </div>
         </DropdownMenuContent>
@@ -93,7 +93,7 @@ export function HeaderAccountControls({
                 className="cursor-pointer text-red-600 focus:text-red-600 focus:bg-red-50"
               >
                 <LogOut className="mr-2 h-4 w-4" />
-                Logout
+                Sign Out
               </DropdownMenuItem>
             </>
           )}

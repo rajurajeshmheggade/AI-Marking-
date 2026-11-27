@@ -1,3 +1,4 @@
+import { CUST_CODE } from "@/lib/customer";
 /**
  * Every storage key that carries authentication or user identity. Login writes
  * these across two files (api.ts and Login.tsx) in both casings, so clearing
@@ -73,7 +74,7 @@ export function getSessionCodes() {
     parsed?.user ||
     ''
   ).toString();
-  const custcode = 'ICME';
+  const custcode = CUST_CODE;
   const orgcode = (
     sessionStorage.getItem('orgcode') ||
     sessionStorage.getItem('orgCode') ||

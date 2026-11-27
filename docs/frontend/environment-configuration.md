@@ -103,7 +103,7 @@ Checklist:
 
 - [ ] No trailing slash on any base.
 - [ ] `VITE_AIMARKING_API_BASE` ends with the `/api` segment the backend expects.
-- [ ] The backend hosts allow CORS from your dev origin (`http://localhost:8081`) — the dev proxy only covers `/api` and `/ICMEOcrRepo`, and the app calls the absolute base URLs directly.
+- [ ] The backend hosts allow CORS from your dev origin (`http://localhost:8081`) — the dev proxy only covers `/api` and `/ICMEOcrRepo`, and the app calls the absolute base URLs directly for everything else. If a backend doesn't send `Access-Control-Allow-Origin`, calls to it will fail CORS; that's a backend-side fix (enable CORS there), not something this app's dev server proxies around.
 - [ ] After `npm run build`, search `dist/assets/*.js` for the expected host to confirm the right values were baked in.
 
 ---

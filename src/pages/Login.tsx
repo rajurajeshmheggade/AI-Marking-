@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { loginUser } from "@/api";
 import { clearAuthSession, getAccountAccess } from "@/lib/session";
+import { CUST_CODE } from "@/lib/customer";
 
 const CONFIG_API_BASE = import.meta.env.VITE_AIMARKING_API_BASE || 'https://icmeprod.excelsoftcorp.com/AIMarkingAPI/api';
 
@@ -106,7 +107,7 @@ const Login = () => {
       // and old response: { status, data: [...] }
       const status = user.statusCode || user.status;
       if (status !== 'S001') {
-        setError(user.message || 'Login failed');
+        setError(user.message || 'Unable to sign in. Please try again.');
         setLoading(false);
         return;
       }
@@ -150,41 +151,26 @@ const Login = () => {
       const customerCode = userData.customerCode.trim().toUpperCase();
       const userRole     = userData.userRole.trim().toLowerCase();
 
-      // The organization's own configuration decides Standalone Mode; the cached
-      // value is only the fallback for when that call cannot be made.
-      // customerCode is the trimmed, upper-cased code; get-config-info answers to
-      // that exact spelling and returns [] for anything else.
-      const standaloneFromConfig = await fetchStandaloneMode(userData.orgCode, customerCode);
-      const isStandaloneMode = standaloneFromConfig ?? (localStorage.getItem('standalone_mode') === '1');
+      // Caches the organization's Standalone Mode / workflow stages for the pages
+      // that read them before their own config call answers. It no longer picks
+      // the landing page. customerCode is the trimmed, upper-cased code;
+      // get-config-info answers to that exact spelling and returns [] otherwise.
+      await fetchStandaloneMode(userData.orgCode, customerCode);
 
-      let isStandaloneOcrOnly = false;
-      if (isStandaloneMode) {
-        try {
-          const storedStages = localStorage.getItem(`org_selected_stages_${userData.orgCode}`);
-          if (storedStages) {
-            const stages = JSON.parse(storedStages);
-            isStandaloneOcrOnly = stages.ocr && !stages.segmentation && !stages.indexing && !stages.evaluation;
-          }
-        } catch (e) {
-          console.error("Failed to parse workflow stages", e);
-        }
-      }
-
-      if (customerCode === 'ICME') {
+      if (customerCode === CUST_CODE) {
         if (userRole === 'superadmin' || userRole === 'admin') {
           navigate('/superadmin-dashboard', { replace: true });
-        } else if (isStandaloneMode) {
-          // Standalone mode: skip Subject Dashboard, go directly to workspace
-          navigate('/ocr-evaluation', { replace: true });
         } else {
+          // Every login lands on the Cycle page. Picking a cycle then opens the
+          // subject list or the workspace list, as that cycle's config decides.
           navigate('/subject-dashboard', { replace: true });
         }
       } else {
-        setError('Access denied.');
+        setError('Access denied. This account is not authorized to use this application.');
       }
 
     } catch (err: any) {
-      setError(err.message || 'Login failed');
+      setError(err.message || 'Unable to sign in. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -194,25 +180,9 @@ const Login = () => {
     const isLoggedIn = sessionStorage.getItem('isLogin') === 'true';
     if (isLoggedIn && location.pathname === '/login') {
       const role = (sessionStorage.getItem('userRole') || '').toLowerCase();
-      const isStandaloneMode = localStorage.getItem('standalone_mode') === '1';
-      
-      let isStandaloneOcrOnly = false;
-      if (isStandaloneMode) {
-        try {
-          const storedStages = localStorage.getItem(`org_selected_stages_${sessionStorage.getItem('orgCode')}`);
-          if (storedStages) {
-            const stages = JSON.parse(storedStages);
-            isStandaloneOcrOnly = stages.ocr && !stages.segmentation && !stages.indexing && !stages.evaluation;
-          }
-        } catch (e) {
-          console.error("Failed to parse workflow stages in useEffect", e);
-        }
-      }
-
+      // Same landing as a fresh login: the Cycle page, whatever the mode.
       if (role === 'superadmin' || role === 'admin') {
         navigate('/superadmin-dashboard', { replace: true });
-      } else if (isStandaloneMode) {
-        navigate('/ocr-evaluation', { replace: true });
       } else {
         navigate('/subject-dashboard', { replace: true });
       }
@@ -291,7 +261,7 @@ const Login = () => {
               <CardContent className="p-8">
                 <div className="text-center mb-8">
                   <h2 className="text-3xl font-bold text-gray-900 mb-2">Welcome Back</h2>
-                  <p className="text-gray-600">Sign in to your AI-powered platform</p>
+                  <p className="text-gray-600">Sign in to your AI-powered platform.</p>
                 </div>
 
                 <form className="space-y-6" onSubmit={handleSubmit}>
@@ -302,7 +272,7 @@ const Login = () => {
                   )}
 
                   <Input
-                    placeholder="Username or Email"
+                    placeholder="Username or email"
                     value={formData.username}
                     onChange={(e) => handleInputChange('username', e.target.value)}
                     className="h-12 border-gray-200 bg-white/80 focus:border-primary focus:ring-primary/20 transition-all duration-200"
@@ -320,7 +290,7 @@ const Login = () => {
                     />
                     <button
                       type="button"
-                      title={showPassword ? "Hide" : "Show"}
+                      title={showPassword ? "Hide password" : "Show password"}
                       onClick={() => setShowPassword(!showPassword)}
                       className="absolute right-4 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-primary transition-colors"
                       disabled={loading}
@@ -352,7 +322,7 @@ const Login = () => {
                     onClick={() => navigate('/register')}
                     className="text-[#2563eb] font-semibold hover:underline transition-colors"
                   >
-                    Sign up
+                    Sign Up
                   </button>
                 </p>
               </CardContent>
@@ -362,7 +332,7 @@ const Login = () => {
             <div className="mt-8 text-center space-y-2">
               <div className="flex items-center justify-center space-x-2 text-xs text-gray-500">
                 <Sparkles className="w-3 h-3" />
-                <span className="flex items-center gap-1">Powered By:
+                <span className="flex items-center gap-1">Powered by
                   <img src="/lovable-uploads/b5b0f5a8-9552-4635-8c44-d5e6f994179c.png" alt="AI-Levate" className="h-3 w-auto" />
                 </span>
               </div>

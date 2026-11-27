@@ -1,5 +1,6 @@
 import axios from "axios";
 import { getSessionCodes } from "@/lib/session";
+import { CUST_CODE } from "@/lib/customer";
 
 // Environment variables for API base URLs
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
@@ -340,7 +341,7 @@ export interface DropdownOption {
 }
 
 export const fetchDropdownOptions = async (): Promise<DropdownOption[]> => {
-  const custcode = 'ICME';
+  const custcode = CUST_CODE;
   const orgcode = sessionStorage.getItem("orgcode") || "";
   const appcode = sessionStorage.getItem("appcode") || "IG";
 

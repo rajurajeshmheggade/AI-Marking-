@@ -202,7 +202,7 @@ written. The page table keeps showing the shell's Year/Cycle.
 
 Disabled when `!importFile || importing || !importSelectedYearCode || !importSelectedCycleCode`.
 
-`handleImportSubmit` (~L857), in order:
+`handleImportSubmit` (~L1075), in order:
 
 | # | Check | Toast on failure |
 |---|---|---|
@@ -216,20 +216,25 @@ Disabled when `!importFile || importing || !importSelectedYearCode || !importSel
 Checks 5 and 6 compare against `subjects`, which are the subjects of the **shell's** Year/Cycle and org. They are
 not compared against the Year/Cycle chosen in the dialog.
 
-Upload:
+Upload (subject tab, `importTab === 'subject'`): the uploaded sheet is only used to extract its rows into
+`importRows` (already parsed for the checks above) - the file itself is never sent. Instead a JSON body is
+posted:
 
 ```text
 importing = true   (full-screen overlay "Uploading file, please wait…")
-re-read workbook; strip \x00 from every string cell in every sheet
-re-serialise: CSV → XLSX.write(csv) → File(text/csv) | otherwise XLSX.write(xlsx)
-FormData:
-   File       = sanitized file
-   IsType     = "0"            (IMPORT_IS_TYPE.subject)
-   OrgCode    = <organizationcode of selectedOrg>
-   YearCode   = importSelectedYearCode
-   CycleCode  = importSelectedCycleCode
-POST API_BASE1/import-subject-data-v2   (multipart/form-data)
+subjectsJson = importRows.map(row => ({ subjectCode: row['Subject Code'], subjectName: row['Subject Name'] }))
+POST API_BASE1/import-subject-data-v2   (application/json)
+Body:
+   isType     = 0              (IMPORT_IS_TYPE.subject)
+   orgCode    = <organizationcode of selectedOrg>
+   yearCode   = importSelectedYearCode
+   cycleCode  = importSelectedCycleCode
+   json       = { subjects: subjectsJson }
 ```
+
+The questions tab (`importTab === 'questions'`) is unchanged - it still re-reads and re-serialises the
+workbook (stripping `\x00` from every string cell) and posts it as multipart `File`, `IsType=1`, `OrgCode`,
+`YearCode`, `CycleCode`.
 
 | `res.data.status` | Result |
 |---|---|

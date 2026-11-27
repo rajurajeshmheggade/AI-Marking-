@@ -55,6 +55,7 @@ Full detail in [authentication-authorization.md §3](./authentication-authorizat
 | `fromdate`, `todate` | S | **never written** | `OCREvaluation.tsx` (list-workspace params) | Fallback to computed defaults. |
 | `org` | S | **never written** | `OCREvaluation.tsx` | Fallback. |
 | `standalone_ocr_result` | S | **never written** in current source | `StandaloneOCREvaluation.tsx` → `readStoredOcrResult` (itself unused) | Intended hand-off of AI transcription results; 24-hour expiry logic. |
+| `evalNavSidebarExpanded` | S | `EvalNavSidebar.tsx` → `useEvalNavSidebarExpanded()`, from `SubjectDashboard.tsx` or `OCREvaluation.tsx` | same hook, either page | `'1'`/`'0'`. Expand/collapse state of the shared left-nav sidebar, kept in sync across the two pages instead of each resetting to expanded on mount. |
 
 ### 2.3 Per-workspace review drafts (OCREvaluation)
 

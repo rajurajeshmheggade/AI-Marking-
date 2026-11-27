@@ -18,6 +18,13 @@ export default {
 			}
 		},
 		extend: {
+			// Tailwind's default stacks plus maths fonts before the generic family,
+			// so OCR symbols the base font lacks (combining arrows, maths letters)
+			// fall back to a font that has them instead of showing a box.
+			fontFamily: {
+				sans: ['ui-sans-serif', 'system-ui', 'sans-serif', '"Apple Color Emoji"', '"Segoe UI Emoji"', '"Segoe UI Symbol"', '"Noto Color Emoji"', '"Cambria Math"', '"STIX Two Math"', '"Noto Sans Math"'],
+				mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', '"Liberation Mono"', '"Cambria Math"', '"Segoe UI Symbol"', '"STIX Two Math"', '"Noto Sans Math"', '"Courier New"', 'monospace'],
+			},
 			colors: {
 				border: 'hsl(var(--border))',
 				input: 'hsl(var(--input))',

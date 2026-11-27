@@ -1,1456 +1,62 @@
 ﻿import React, { useState, useEffect } from "react"
 import axios from "axios"
-// JSZip is used to extract uploaded .zip files client-side. Install with `npm i jszip`.
-import JSZip from "jszip"
-import { scanZipEntries, isZipScanFailure, type ZipEntry, type ZipScanResult } from "@/lib/zipCandidates"
+import type JSZip from "jszip"
+import { isZipScanFailure, type ZipScanResult } from "@/lib/zipCandidates"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
-import { Link, useNavigate } from "react-router-dom"
-import { ArrowLeft, Home, ScanLine, Sparkles, Upload, FolderOpen, RotateCcw, Eye, CheckCircle, Check, Clock, AlertCircle, Loader2, User, Users, FileText, Building, MapPin, X, Edit2, Edit3, ChevronLeft, ChevronRight, ChevronUp, Image, Award, Target, ListChecks, AlertTriangle, MessageSquare, ZoomIn, ZoomOut, Maximize2, Search, Filter, Layers, Download, ChevronDown, HardDrive, Plus, BookOpen, Save, Info, LogOut, Calendar, Globe, Trash2, HelpCircle, Combine, RefreshCw, Play, ListOrdered, MoreVertical, StopCircle, Mic, Video, Pause, Code, Percent } from "lucide-react"
+import { useNavigate } from "react-router-dom"
+import { Home, ScanLine, Upload, FolderOpen, RotateCcw, Eye, CheckCircle, Check, AlertCircle, Loader2, User, Users, FileText, Building, MapPin, X, Edit3, ChevronLeft, ChevronRight, Image, Award, Target, ListChecks, AlertTriangle, MessageSquare, ZoomIn, ZoomOut, Maximize2, Search, Filter, Layers, Download, ChevronDown, HardDrive, Plus, Save, Info, Calendar, Globe, Trash2, ListOrdered, MoreVertical, StopCircle, Mic, Video, ArrowUpDown } from "lucide-react"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Switch } from "@/components/ui/switch"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { toast } from "sonner"
-import ExcelJS from 'exceljs'
-import * as XLSX from 'xlsx'
-import { saveAs } from 'file-saver'
+import { saveAs } from "file-saver"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog"
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { Textarea } from "@/components/ui/textarea"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { PageLoader } from "@/components/ui/loader"
 import { AudiotrackOutlinedIcon } from "@/components/icons/AudiotrackOutlinedIcon"
 import { HeaderAccountControls } from "@/components/HeaderAccountControls"
+import { EvalNavSidebar, useEvalNavSidebarExpanded } from "@/components/EvalNavSidebar"
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from "@/components/ui/tooltip"
 import { getSessionCodes } from "@/lib/session"
-import StandaloneOCREvaluation from "./StandaloneOCREvaluation"
-import ocrAnswerSheet1 from "@/assets/ocr-answer-sheet-1.png"
-import ocrAnswerSheet2 from "@/assets/ocr-answer-sheet-2.png"
-import ocrAnswerSheet3 from "@/assets/ocr-answer-sheet-3.png"
-
-
-const OCR_STANDARDS_EVALUATION_CRITERIA: Array<{ key: string; text: string }> = [
-  {
-    key: 'standard_1',
-    text: 'Ensure each answer in your answer booklet is clearly labelled with the question number as it appears on the exam paper.'
-  },
-  {
-    key: 'standard_2',
-    text: 'Use bullet points when making lists in your answers and do not use additional numbers or letters.'
-  },
-  {
-    key: 'standard_3',
-    text: 'Start every question on a new page in your answer booklet.'
-  },
-  {
-    key: 'standard_4',
-    text: 'Rewriting the question as it appears on the exam paper in your answer booklet is not required.'
-  }
-]
-// Base URL where repo image paths are hosted (append relative paths returned by API)
-const IMAGE_BASE = import.meta.env.VITE_REPO_BASE ? `${import.meta.env.VITE_REPO_BASE}/` : 'https://icmeprod.excelsoftcorp.com/ICME/ICME_repo/'
-
-// Pages can be read from Azure blob storage with a SAS token instead of the repo
-// host. VITE_BLOB_ENABLED is the switch; VITE_BLOB_REPO_CYCLE then narrows it to
-// one cycle, or serves every cycle from blob when left blank. With the switch off
-// nothing else here matters and every image comes from IMAGE_BASE.
-const BLOB_REPO_ENABLED = /^(1|true|yes|on)$/i.test(String(import.meta.env.VITE_BLOB_ENABLED ?? '').trim())
-const BLOB_REPO_CYCLE = String(import.meta.env.VITE_BLOB_REPO_CYCLE || '').trim()
-const BLOB_REPO_BASE = String(import.meta.env.VITE_BLOB_REPO_BASE || '').trim().replace(/\/+$/, '')
-const BLOB_REPO_PREFIX = String(import.meta.env.VITE_BLOB_REPO_PREFIX || '').trim().replace(/^\/+|\/+$/g, '')
-const BLOB_REPO_SAS = String(import.meta.env.VITE_BLOB_REPO_SAS || '').trim().replace(/^\?/, '')
-
-/**
- * The Year and Cycle the Home page stored when the subject was picked. Uploads
- * are scoped by them, so they travel with the file rather than being inferred
- * from the workspace server-side.
- */
-const getActiveYearCycle = () => {
-  try {
-    return {
-      year: (sessionStorage.getItem('yearcode') || sessionStorage.getItem('yearCode') || '').trim(),
-      cycle: (sessionStorage.getItem('cyclecode') || sessionStorage.getItem('cycleCode') || '').trim(),
-    }
-  } catch {
-    return { year: '', cycle: '' }
-  }
-}
-
-/** True when this page's images should come from blob storage rather than the repo. */
-const isBlobRepoCycle = () => {
-  if (!BLOB_REPO_ENABLED || !BLOB_REPO_BASE) return false
-  // No cycle named: blob serves them all.
-  if (!BLOB_REPO_CYCLE) return true
-  try {
-    const active = (sessionStorage.getItem('cyclecode') || sessionStorage.getItem('cycleCode') || '').trim()
-    return active.toLowerCase() === BLOB_REPO_CYCLE.toLowerCase()
-  } catch {
-    return false
-  }
-}
-
-/**
- * Turns a repo-relative page path into a URL the browser can load.
- *
- * The API answers with "ICME/ICME_Prod/<subject>/<workspace>/<reg>/1.png". The
- * repo host takes that path appended to its base as-is. Blob storage needs two
- * adjustments: blob names are case-sensitive and the upload wrote that root
- * folder lowercase, so the leading segment is replaced with the spelling that
- * actually exists (VITE_BLOB_REPO_PREFIX); and the SAS has to follow the blob
- * path as the query string rather than sit in the middle of the URL.
- *
- * Only spaces and the like are escaped - encodeURI leaves '&' alone, which
- * matters because subject folders are named "Economics & Hospitality".
- */
-const buildRepoImageUrl = (relativePath: string) => {
-  const cleaned = String(relativePath ?? '').replace(/^\/+/, '')
-  if (!isBlobRepoCycle()) {
-    return `${IMAGE_BASE.replace(/\/+$/, '')}/${encodeURI(cleaned)}`
-  }
-  const segments = cleaned.split('/')
-  if (BLOB_REPO_PREFIX) {
-    if (segments[0]?.toLowerCase() === BLOB_REPO_PREFIX.toLowerCase()) segments.shift()
-    segments.unshift(BLOB_REPO_PREFIX)
-  }
-  const blobUrl = `${BLOB_REPO_BASE}/${encodeURI(segments.join('/'))}`
-  return BLOB_REPO_SAS ? `${blobUrl}?${BLOB_REPO_SAS}` : blobUrl
-}
-
-// Recursively remove null bytes from all string values to prevent WIN1252 encoding errors
-const sanitizePayload = (obj: any): any => {
-  if (typeof obj === 'string') return obj.replace(/\x00/g, '')
-  if (Array.isArray(obj)) return obj.map(sanitizePayload)
-  if (obj && typeof obj === 'object') return Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, sanitizePayload(v)]))
-  return obj
-}
-
-const API_BASE = import.meta.env.VITE_ICMEPRODUCT_API_BASE || 'https://icmeprod.excelsoftcorp.com/icmeproduct'
-const API_BASE1 = import.meta.env.VITE_AIMARKING_API_BASE || 'https://icmeprod.excelsoftcorp.com/AIMarkingAPI/api'
-
-const API_ENDPOINTS = {
-  subjectList: `${API_BASE1}/subject-list`,
-  yearData: `${API_BASE1}/get-year-data`,
-  cycleData: `${API_BASE1}/get-cycle-data`,
-  subjectData: `${API_BASE1}/get-subject-data`,
-  listWorkspace: `${API_BASE1}/list-workspace`,
-  workspaces: `${API_BASE1}/create-workspace`,
-  uploadPdfs: `${API_BASE}/upload-pdfs`,
-  candidateProcessData: `${API_BASE1}/candidate-process-data`,
-  questionList: `${API_BASE1}/question-data`,
-  candidateInfo: `${API_BASE1}/get-candidate-info`,
-  saveCandidateInfo: `${API_BASE1}/save-candidate-info`,
-  getProcessData: `${API_BASE1}/get-process-data`,
-  runEvaluation: `${API_BASE}/run-evaluation`,
-  saveOcrData: `${API_BASE}/save-ocr-data`,
-  uploadPngs: `${API_BASE}/upload-pngs`,
-  uploadAudios: `${API_BASE}/upload-audios`,
-  transcribeAudio: `${API_BASE}/transcribe-audio`,
-  recalculateStandards: `${API_BASE}/recalculate-standards`,
-  saveEvaluationData: `${API_BASE}/save-evaluation-data`,
-  saveIndexingInfo: `${API_BASE}/save-indexing-info`,
-  updateStatus: `${API_BASE}/update-status`,
-  // optional endpoint to persist updated mappings; backend may implement this
-  updateQuestionMapping: `${API_BASE}/update-question-mapping`,
-  // delete candidate
-  deleteCandidate: `${API_BASE1}/delete-candidate`,
-  // delete workspace
-  deleteWorkspace: `${API_BASE1}/delete-workspace`,
-  // run OCR for a specific candidate
-  runOcr: `${import.meta.env.VITE_ICMEPRODUCT_API_BASE || 'https://icmeprod.excelsoftcorp.com/icmeproduct'}/run-ocr`,
-  ocrImage: `${import.meta.env.VITE_ICMEPRODUCT_API_BASE || 'https://icmeprod.excelsoftcorp.com/icmeproduct'}/ocr-image`,
-  evaluateText: `${import.meta.env.VITE_ICMEPRODUCT_API_BASE || 'https://icmeprod.excelsoftcorp.com/icmeproduct'}/evaluate-text`,
-  aiTranscription: `${import.meta.env.VITE_AIAPPS_API_BASE || 'https://ailevate-poc.excelsoftcorp.com/aiapps'}/AITranscription/extract`,
-  // Video answers only: transcribeAudio (above) is the product's own
-  // transcribe-audio and persists the transcript itself for audio, but for
-  // video it leaves ocr_extracted_text empty server-side. Video is sent to
-  // this transcription service directly instead, and the frontend builds and
-  // saves the OCR payload itself from its response. Runs locally in dev
-  // (VITE_VIDEO_TRANSCRIBE_API_BASE), so it must be set per environment -
-  // there is no public fallback host for it.
-  transcribeAudioDirect: `${import.meta.env.VITE_VIDEO_TRANSCRIBE_API_BASE || 'http://127.0.0.1:8002/v1'}/transcribe`,
-}
-
-// Language hint sent with every video transcription request; overridable per
-// deployment since the transcription service does not auto-detect it.
-const VIDEO_TRANSCRIBE_LANGUAGE = import.meta.env.VITE_VIDEO_TRANSCRIBE_LANGUAGE || 'en'
-
-/**
- * Sends one recorded/uploaded video's audio track straight to the
- * transcribeAudioDirect service and returns its transcript text.
- *
- * Only the plain `text` field is kept - diarization and word-level timing the
- * service also returns is kept alongside it under `segments`, so a speaker-
- * by-speaker breakdown stays available even though today's OCR text display
- * only reads `text`.
- */
-interface VideoTranscriptionResult {
-  text: string
-  segments: Array<{
-    text: string
-    start: number
-    end: number
-    confidence?: number
-    speaker?: string
-    words?: Array<{ text: string; start: number; end: number; confidence?: number; speaker?: string }>
-  }>
-}
-
-const transcribeVideoFile = async (file: File): Promise<VideoTranscriptionResult> => {
-  const form = new FormData()
-  form.append('file', file)
-  form.append('language', VIDEO_TRANSCRIBE_LANGUAGE)
-  form.append('diarization', 'true')
-  form.append('keyterms', '')
-  const res = await axios.post(API_ENDPOINTS.transcribeAudioDirect, form, {
-    headers: { 'Content-Type': 'multipart/form-data' },
-  })
-  if (!res || res.status < 200 || res.status >= 300) {
-    throw new Error(res?.data?.message || `Failed to transcribe ${file.name}`)
-  }
-  return {
-    text: String(res.data?.text ?? ''),
-    segments: Array.isArray(res.data?.segments) ? res.data.segments : [],
-  }
-}
-
-type ListWorkspaceSharedRequest = {
-  key: string
-  startedAt: number
-  promise: Promise<any[]>
-}
+import { TranscribeRecordingPanel } from "@/components/ocr/TranscribeRecordingPanel"
+import { isTranscribeUploadResult, normalizeEvaluationRecordings, normalizeTranscribeResult, recordingKindOfPath, speakersOf, stripSentenceTimes, timedRowsOf } from "@/lib/transcribeUpload"
+import { TimedTranscript } from "@/components/ocr/TimedTranscript"
+import AgentAgreementLight from "@/components/ocr/AgentAgreementLight"
+import { readAgentScore } from "@/lib/agentScore"
+import type { VideoTranscriptionResult, ListWorkspaceSharedRequest, AnswerSheetPage, SegmentImage, OcrExtractedTextByQuestion, OcrSaveMeta, QuestionPageMapping, SegmentationIndexingApiRecord, EvaluationData, PhaseStatus, UploadedFolder, OcrQuestionMeta, TranscriptEditControl, Workspace, CandidateData } from "./ocr-evaluation/types"
+import { OCR_STANDARDS_EVALUATION_CRITERIA, PREDEFINED_QUESTION_COUNT, QFLOW_MAX_IMAGES_PER_QUESTION, QFLOW_MAX_AUDIO_PER_QUESTION, UPLOAD_CATEGORIES } from "./ocr-evaluation/constants"
+import { sanitizePayload, API_BASE, API_BASE1, API_ENDPOINTS, transcribeVideoFile } from "./ocr-evaluation/api"
+import { devImageProxyUrl, IMAGE_CORS_BLOCKED_MESSAGE, getActiveYearCycle, buildRepoImageUrl, toDisplayableImageUrl } from "./ocr-evaluation/utils/repoImages"
+import { isGenericSubjectWorkflow, workspaceKindOf, standardCountForMode, candidateFileTypeCodeForMode, candidateFileTypeCodeOf, getUploadPolicy, isFileAllowedByPolicy } from "./ocr-evaluation/utils/workflow"
+import { isUserCodeMismatch, isEvaluationStoppedShownFor, evaluationDisplayStatusFor, evaluationRunTitleFor } from "./ocr-evaluation/utils/candidates"
+import { transcriptStatsOf, readQuestionOcrText, ocrQuestionPages, ocrQuestionMetaOf, withOcrQuestionMeta, normalizeQuestionPageMapping, stripStruckText } from "./ocr-evaluation/utils/ocrText"
+import { rebuildVideoSegmentsFromEditedText, buildEditedOcrRecord, buildEditedRecordingRecord } from "./ocr-evaluation/utils/transcriptEdits"
+import { isAudioFileName, isVideoFileName, scanZipFileForCandidates, readZipCandidateFolders, splitAlreadyAttached, convertImageBlob, splitMixedImageFormats, encodeWavFile } from "./ocr-evaluation/utils/files"
+import { formatMediaClock, timedTranscriptOf } from "./ocr-evaluation/utils/media"
+import { getSegmentConfidenceWords, ocrConfidencePercentOf, ocrConfidenceThresholdOf } from "./ocr-evaluation/utils/confidence"
+import { renderTextWithConfidence } from "./ocr-evaluation/utils/confidenceText"
+import { LiveVideoRecorder } from "./ocr-evaluation/components/LiveVideoRecorder"
+import { OcrResultTabs } from "./ocr-evaluation/components/OcrResultTabs"
+import { VideoAnswerWithTranscript } from "./ocr-evaluation/components/VideoAnswerWithTranscript"
+import { AttachedAudioPreview } from "./ocr-evaluation/components/AttachedAudioPreview"
+import { StatusBadge } from "./ocr-evaluation/components/StatusBadges"
+import { loadJSZip, loadExcelJS } from "./ocr-evaluation/utils/lazyLibs"
+import { createValueStore, useValueStoreInstance } from "./ocr-evaluation/hooks/valueStore"
+import { useLatestHandlers } from "./ocr-evaluation/hooks/useLatestHandlers"
+import { PollCountdownNotice, RecordingClock } from "./ocr-evaluation/components/LiveCounters"
+import { CandidateRow, type CandidateRowActions } from "./ocr-evaluation/components/CandidateRow"
+import { CUST_CODE } from "@/lib/customer";
 
 // React 18 StrictMode can mount/unmount/remount, which can trigger duplicate network calls.
 // Share the in-flight (or just-resolved) list-workspace request across mounts so we only hit
 // the API once per key within a short window.
 let sharedListWorkspaceRequest: ListWorkspaceSharedRequest | null = null
-interface AnswerSheetPage {
-  pageNumber: number
-  imageUrl: string
-  label?: string
-  sourcePath?: string
-  isLocal?: boolean
-  reason?: string
-}
-
-const toDisplayableImageUrl = (rawPath: string): string => {
-  const path = String(rawPath ?? '').trim()
-  if (!path) return ''
-
-  // Already a usable URL
-  if (/^(https?:\/\/|data:|blob:)/i.test(path)) return path
-
-  // Windows absolute path -> file URL
-  // Example: C:\Users\x\file.png -> file:///C:/Users/x/file.png
-  if (/^[a-zA-Z]:\\/.test(path)) {
-    const normalized = path.replace(/\\/g, '/')
-    return `file:///${encodeURI(normalized)}`
-  }
-
-  // UNC path -> file URL
-  // Example: \\server\share\file.png -> file://server/share/file.png
-  if (/^\\\\/.test(path)) {
-    const withoutLeading = path.replace(/^\\\\/, '')
-    const normalized = withoutLeading.replace(/\\/g, '/')
-    return `file://${encodeURI(normalized)}`
-  }
-
-  // If the API returned a relative repo path (for example: "ICME/.../1.png"),
-  // prepend the public IMAGE_BASE so the browser can load it over HTTP.
-  // Avoid prepending when the path already has a protocol or is a file/UNC path.
-  if (!/^(https?:\/\/|data:|blob:|file:\/\/|[a-zA-Z]:\\\\|\\\\)/i.test(path)) {
-    return buildRepoImageUrl(path)
-  }
-
-  // Fallback: return as-is
-  return path
-}
-
-interface SegmentImage {
-  id: number
-  imageUrl: string
-  label: string
-  ocrText: string
-  // Rich metadata - present when the API returned the object format
-  // ({ transcription, transcription_latex, interpretation, ... }) rather than
-  // a plain string. Populated for image, audio and video segments alike so
-  // the OCR review pane can show the same three tabs for every answer type.
-  ocrTranscriptionLatex?: string
-  ocrInterpretation?: string
-  /** Video answers only: the transcription service's own segment-by-segment
-   *  breakdown, carried through so the review UI can show a timestamped
-   *  transcript instead of just the flattened `ocrText`. */
-  transcriptSegments?: Array<{
-    text: string
-    start: number
-    end: number
-    speaker?: string
-    words?: Array<{ text: string; start: number; end: number; confidence?: number; speaker?: string }>
-  }>
-}
-
-// Value is usually a string, but can also be a rich object: an image's
-// ExtractionResult ({ transcription, ... }) or a video's VideoTranscriptionResult
-// ({ text, segments }) / edited-segments shape. Kept loose rather than a union
-// of every shape, matching how call sites already read it with `as any`.
-type OcrExtractedTextByQuestion = Record<string, Record<string, any>>
-
-type OcrSaveMeta = {
-  candidateid?: number
-  workspaceid?: number
-  remainingcount?: number
-  remainingCount?: number
-  totalcandidatecount?: number
-  totalCandidateCount?: number
-  scriptpath?: string
-  scriptPath?: string
-}
-
-type QuestionPageMapping = {
-  [key: string]: unknown
-  "blank_pages"?: string[]
-  "pages_to_review"?: string[]
-  "noqMarker"?: string[]
-  "auto_mapped_pages"?: number
-  "total_pages"?: number
-  "status"?: string
-  "indexed_at"?: string
-}
-
-interface SegmentationIndexingApiRecord {
-  "registration_number": string
-  "orgcode": string
-  "custcode": string
-  "subjectcode": string
-  "workspace": number
-  "question_page_mapping": QuestionPageMapping
-  "unanswered_questions": string[]
-  "questions_answered": number
-  "pages_to_review_data"?: any[]
-}
-
-
-
-
-
-
-interface EvaluationData {
-  questionTitle: string
-  maxScore: number
-  extractedInfo: string
-  keypoints: string[]
-  evaluationScore: number
-  missing: string[]
-  rational: string
-}
-
-type PhaseStatus = "yet-to-segmentation" | "yet-to-ocr" | "yet-to-evaluation" | "in-progress" | "completed" | "pending" | "approved"
-
-interface UploadedFolder {
-  id: string
-  name: string
-  fileCount: number
-  totalCandidateCount?: number
-  size: number
-  type: "folder" | "zip" | "pdf"
-  uploadedAt: string
-}
-
-/**
- * Reads the OCR text one question holds for one image.
- *
- * The same image may be tagged to several questions, and each question keeps its
- * own (independently edited) text for it. Callers that rebuild the per-question
- * OCR map must therefore read the question's own entry rather than a map keyed by
- * image path alone, which would copy one question's text onto every other
- * question sharing that image. Returns null when the question has no entry for
- * the image, so the caller can fall back for images it has no text for yet.
- */
-const readQuestionOcrText = (
-  byQuestion: Record<string, Record<string, any>> | null | undefined,
-  questionKey: string,
-  imagePath: string,
-): string | null => {
-  const perQuestion = byQuestion?.[questionKey]
-  if (!perQuestion || typeof perQuestion !== 'object') return null
-  if (!Object.prototype.hasOwnProperty.call(perQuestion, imagePath)) return null
-  const value = (perQuestion as Record<string, any>)[imagePath]
-  return (value !== null && typeof value === 'object')
-    // transcription: image OCR's ExtractionResult shape. text: video's
-    // VideoTranscriptionResult shape (added for Video upload mode).
-    ? String((value as any).transcription ?? (value as any).text ?? '')
-    : String(value ?? '')
-}
-
-/** Files the audio flow handles; anything else stays on the image path. */
-const isAudioFileName = (name: string) => /\.(mp3|wav)$/i.test(String(name ?? ''))
-/** Files the video flow handles; anything else stays on the image/audio path. */
-const isVideoFileName = (name: string) => /\.mp4$/i.test(String(name ?? ''))
-
-interface VideoTranscriptWord { text: string; start: number; end: number; confidence?: number; speaker?: string }
-interface VideoTranscriptSegment { text: string; start: number; end: number; speaker?: string; words?: VideoTranscriptWord[] }
-
-/**
- * Lines up a sentence's edited words against the original words at the same
- * sentence position, by longest common subsequence on word text. A word that
- * survives unchanged keeps the confidence the transcription service gave it;
- * one that does not match anything there before - because it was typed in or
- * changed - is scored 100%. A deleted word is simply absent from the result,
- * which is what removes its confidence.
- */
-const alignEditedWordsWithOriginal = (newWords: string[], originalWords: VideoTranscriptWord[]): VideoTranscriptWord[] => {
-  const n = newWords.length
-  const m = originalWords.length
-  const dp: number[][] = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0))
-  for (let i = n - 1; i >= 0; i--) {
-    for (let j = m - 1; j >= 0; j--) {
-      dp[i][j] = newWords[i] === originalWords[j].text
-        ? dp[i + 1][j + 1] + 1
-        : Math.max(dp[i + 1][j], dp[i][j + 1])
-    }
-  }
-
-  const result: VideoTranscriptWord[] = []
-  let i = 0, j = 0
-  while (i < n || j < m) {
-    if (i < n && j < m && newWords[i] === originalWords[j].text && dp[i][j] === dp[i + 1][j + 1] + 1) {
-      // Unchanged word: carry its original confidence forward.
-      result.push({ ...originalWords[j], text: newWords[i] })
-      i++; j++
-    } else if (i < n && (j >= m || dp[i + 1][j] >= dp[i][j + 1])) {
-      // New or edited word: no prior score to inherit, so it is scored 100%.
-      result.push({ text: newWords[i], start: 0, end: 0, confidence: 1 })
-      i++
-    } else {
-      // Original word has no counterpart in the edited text: dropped, taking
-      // its confidence with it.
-      j++
-    }
-  }
-  return result
-}
-
-/**
- * Rebuilds a video answer's `segments`/`words` from the hand-edited whole-text
- * Textarea Quick Approve saves. The textarea has no timing of its own, so the
- * edited text is re-split into sentences and each one is realigned against the
- * original segment at the same position (see `alignEditedWordsWithOriginal`)
- * rather than discarding every word's confidence on every edit.
- */
-const rebuildVideoSegmentsFromEditedText = (
-  editedText: string,
-  originalSegments: VideoTranscriptSegment[] | undefined,
-): VideoTranscriptSegment[] => {
-  const sentences = editedText.split(/(?<=[.!?])\s+/).map(s => s.trim()).filter(Boolean)
-  if (sentences.length === 0) return []
-
-  const fallbackTime = originalSegments?.[originalSegments.length - 1]?.end ?? 0
-
-  return sentences.map((sentenceText, idx) => {
-    const original = originalSegments?.[idx]
-    const newWordTexts = sentenceText.split(/\s+/).filter(Boolean)
-    return {
-      text: sentenceText,
-      start: original?.start ?? fallbackTime,
-      end: original?.end ?? fallbackTime,
-      speaker: original?.speaker,
-      words: alignEditedWordsWithOriginal(newWordTexts, original?.words ?? []),
-    }
-  })
-}
-
-/**
- * Top-level folder names inside a ZIP, one per candidate.
- *
- * Standalone + Indexing takes its candidates from the ZIP itself: every
- * top-level folder is one candidate, named by that folder. Archive noise
- * (__MACOSX, dot-folders) and loose files at the ZIP root are ignored.
- */
-/**
- * Reads a ZIP's entry names and works out the candidates it holds. Only the
- * listing is read - the archive itself is still what gets uploaded, so nothing is
- * extracted to disk here.
- */
-const scanZipFileForCandidates = async (file: File): Promise<ZipScanResult> => {
-  try {
-    const zip = await JSZip.loadAsync(file)
-    const entries: ZipEntry[] = []
-    zip.forEach((path, entry) => entries.push({ path, dir: entry.dir }))
-    return scanZipEntries(entries)
-  } catch (e: any) {
-    const message = String(e?.message ?? '').toLowerCase()
-    return {
-      ok: false,
-      error: message.includes('password') || message.includes('encrypted')
-        ? 'Password-protected ZIP files are not supported.'
-        : 'The ZIP could not be read. It may be corrupted.',
-    }
-  }
-}
-
-const readZipCandidateFolders = async (file: File): Promise<string[]> => {
-  const zip = await JSZip.loadAsync(file)
-  const folders = new Set<string>()
-  zip.forEach((relativePath) => {
-    const path = String(relativePath ?? '')
-    if (!path.includes('/')) return
-    const top = path.split('/').filter(Boolean)[0]
-    if (!top || top === '__MACOSX' || top.startsWith('.')) return
-    folders.add(top)
-  })
-  return Array.from(folders).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
-}
-
-/**
- * A question->pages mapping reduced to a stable string, so two mappings can be
- * compared regardless of the order their keys or page lists happen to be in.
- */
-const normalizeQuestionPageMapping = (mapping: any): string => {
-  const source = (mapping && typeof mapping === 'object') ? mapping : {}
-  const normalized: Record<string, unknown> = {}
-  Object.keys(source).sort().forEach(key => {
-    const value = (source as Record<string, unknown>)[key]
-    normalized[key] = Array.isArray(value) ? [...value].map(String).sort() : value
-  })
-  return JSON.stringify(normalized)
-}
-
-/**
- * Same picked file as one already attached? Name, size and timestamp together
- * identify it, so the same page cannot be added to a question twice.
- */
-const isSameSelectedFile = (a: File, b: File) =>
-  a.name === b.name && a.size === b.size && a.lastModified === b.lastModified
-
-/**
- * Splits a picked list into the files that are new for this question and the ones
- * already attached (including repeats inside the same selection).
- */
-const splitAlreadyAttached = (picked: File[], attached: File[]) => {
-  const fresh: File[] = []
-  const duplicates: File[] = []
-  picked.forEach(file => {
-    const seen = attached.some(existing => isSameSelectedFile(existing, file))
-      || fresh.some(existing => isSameSelectedFile(existing, file))
-    if (seen) duplicates.push(file)
-    else fresh.push(file)
-  })
-  return { fresh, duplicates }
-}
-
-/**
- * Re-encodes a page to the format picked for a download.
- *
- * JPEG carries no alpha, so the canvas is painted white first - without that a
- * transparent PNG converts to black rather than to white paper. `Image` is the
- * lucide icon in this file, hence window.Image for the DOM one.
- */
-const convertImageBlob = (blob: Blob, target: 'png' | 'jpg'): Promise<Blob> =>
-  new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(blob)
-    const image = new window.Image()
-    image.onload = () => {
-      const canvas = document.createElement('canvas')
-      canvas.width = image.naturalWidth
-      canvas.height = image.naturalHeight
-      const context = canvas.getContext('2d')
-      if (!context) {
-        URL.revokeObjectURL(url)
-        reject(new Error('Canvas is unavailable'))
-        return
-      }
-      if (target === 'jpg') {
-        context.fillStyle = '#ffffff'
-        context.fillRect(0, 0, canvas.width, canvas.height)
-      }
-      context.drawImage(image, 0, 0)
-      URL.revokeObjectURL(url)
-      canvas.toBlob(
-        result => (result ? resolve(result) : reject(new Error('Could not convert image'))),
-        target === 'jpg' ? 'image/jpeg' : 'image/png',
-        target === 'jpg' ? 0.92 : undefined
-      )
-    }
-    image.onerror = () => {
-      URL.revokeObjectURL(url)
-      reject(new Error('Could not read image'))
-    }
-    image.src = url
-  })
-
-/** The two image families that must not be mixed; .jpeg counts as .jpg. */
-const imageFormatOf = (file: File) => (/\.png$/i.test(file.name) ? 'png' : 'jpg')
-
-/**
- * Holds one upload to a single image format. The pages are read back as
- * 1.png … N.png or 1.jpg … N.jpg, never a mix, so the format is fixed by whatever
- * is already attached - or by the first file of a fresh selection - and anything
- * in the other format is refused rather than quietly added.
- */
-const splitMixedImageFormats = (picked: File[], attached: File[]) => {
-  const format = attached.length > 0
-    ? imageFormatOf(attached[0])
-    : picked.length > 0 ? imageFormatOf(picked[0]) : null
-  if (!format) return { matching: [] as File[], rejected: [] as File[], format: null, wasAlreadySet: false }
-
-  const matching: File[] = []
-  const rejected: File[] = []
-  picked.forEach(file => {
-    if (imageFormatOf(file) === format) matching.push(file)
-    else rejected.push(file)
-  })
-  return { matching, rejected, format, wasAlreadySet: attached.length > 0 }
-}
-
-/**
- * Writes decoded audio out as a 16-bit PCM WAV file.
- *
- * MediaRecorder hands back WebM/Opus (or MP4 on Safari), but upload-audios and
- * transcribe-audio take WAV, so a live recording is decoded and re-encoded here
- * rather than sent in whatever container the browser happened to choose.
- */
-const encodeWavFile = (buffer: AudioBuffer, fileName: string): File => {
-  const channelCount = Math.min(buffer.numberOfChannels, 2)
-  const blockAlign = channelCount * 2
-  const dataSize = buffer.length * blockAlign
-  const bytes = new ArrayBuffer(44 + dataSize)
-  const view = new DataView(bytes)
-  const writeAscii = (offset: number, text: string) => {
-    for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i))
-  }
-
-  writeAscii(0, 'RIFF')
-  view.setUint32(4, 36 + dataSize, true)
-  writeAscii(8, 'WAVE')
-  writeAscii(12, 'fmt ')
-  view.setUint32(16, 16, true)
-  view.setUint16(20, 1, true)
-  view.setUint16(22, channelCount, true)
-  view.setUint32(24, buffer.sampleRate, true)
-  view.setUint32(28, buffer.sampleRate * blockAlign, true)
-  view.setUint16(32, blockAlign, true)
-  view.setUint16(34, 16, true)
-  writeAscii(36, 'data')
-  view.setUint32(40, dataSize, true)
-
-  const channels: Float32Array[] = []
-  for (let c = 0; c < channelCount; c++) channels.push(buffer.getChannelData(c))
-
-  let offset = 44
-  for (let i = 0; i < buffer.length; i++) {
-    for (let c = 0; c < channelCount; c++) {
-      const sample = Math.max(-1, Math.min(1, channels[c][i]))
-      view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true)
-      offset += 2
-    }
-  }
-
-  return new File([bytes], fileName, { type: 'audio/wav' })
-}
-
-/** mm:ss for the live recording timer. */
-const formatRecordingClock = (totalSeconds: number) => {
-  const minutes = Math.floor(totalSeconds / 60)
-  const seconds = totalSeconds % 60
-  return `${minutes}:${String(seconds).padStart(2, '0')}`
-}
-
-type OcrResultTabId = 'ocr' | 'latex' | 'interpret' | 'confidence'
-
-const OCR_RESULT_TABS: { id: OcrResultTabId; label: string; icon: typeof FileText }[] = [
-  { id: 'ocr', label: 'OCR transcription', icon: FileText },
-  { id: 'latex', label: 'Raw LaTeX', icon: Code },
-  { id: 'interpret', label: 'Interpretation', icon: HelpCircle },
-  { id: 'confidence', label: 'Confidence score', icon: Percent },
-]
-
-/** A single recognized word plus the service's confidence in it (0-1). */
-interface ConfidenceWord {
-  text: string
-  confidence?: number
-}
-
-// >=80% green, <40% red, the 40-79% band orange - same bands the video
-// transcript's word-confidence panel uses, now shared by the Confidence
-// score tab too so every answer type colors words the same way.
-const confidenceTierClass = (confidence?: number) => {
-  const pct = Math.round((confidence ?? 0) * 100)
-  if (pct >= 80) return 'bg-emerald-50 border-emerald-200 text-emerald-700'
-  if (pct < 40) return 'bg-red-50 border-red-200 text-red-700'
-  return 'bg-orange-50 border-orange-200 text-orange-700'
-}
-
-/**
- * OCR transcription / Raw LaTeX / Interpretation / Confidence score tabs for
- * the OCR review pane. Used for every answer type - image, audio and video -
- * so OCR review always shows the same four tabs instead of a one-off layout
- * per type. Raw LaTeX, Interpretation and Confidence score show a "No data
- * found" placeholder when the segment carries nothing for that tab; the OCR
- * transcription tab's content is supplied by the caller since it differs by
- * answer type (plain OCR text for image/audio, the player + transcript pane
- * for video).
- */
-const OcrResultTabs = ({
-  ocrContent,
-  transcriptionLatex,
-  interpretation,
-  confidenceText,
-  confidenceWords,
-}: {
-  ocrContent: React.ReactNode
-  transcriptionLatex?: string
-  interpretation?: string
-  /** The plain text the confidence words were recognized from, shown above the word chips. */
-  confidenceText?: string
-  confidenceWords?: ConfidenceWord[]
-}) => {
-  const [tab, setTab] = useState<OcrResultTabId>('ocr')
-  const placeholderClass = "text-xs text-slate-400 bg-slate-50 p-3 rounded-lg border border-dashed border-slate-200 min-h-[180px] sm:min-h-[210px] md:min-h-[240px] flex items-center justify-center text-center"
-
-  return (
-    <div className="flex flex-col min-h-0">
-      <div className="flex items-center gap-1 mb-2 border-b border-slate-200 overflow-x-auto">
-        {OCR_RESULT_TABS.map((t) => {
-          const Icon = t.icon
-          const active = tab === t.id
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
-              className={`flex shrink-0 items-center gap-1.5 border-b-2 px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                active ? 'border-teal-600 text-teal-700' : 'border-transparent text-slate-500 hover:text-slate-700'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              {t.label}
-            </button>
-          )
-        })}
-      </div>
-      {tab === 'ocr' && ocrContent}
-      {tab === 'latex' && (
-        transcriptionLatex ? (
-          <pre className="text-xs sm:text-sm text-slate-700 whitespace-pre-wrap font-mono leading-relaxed bg-slate-50 p-3 rounded-lg border border-slate-200 min-h-[180px] sm:min-h-[210px] md:min-h-[240px] overflow-auto">
-            {transcriptionLatex}
-          </pre>
-        ) : (
-          <p className={placeholderClass}>No data found</p>
-        )
-      )}
-      {tab === 'interpret' && (
-        interpretation ? (
-          <div className="text-xs sm:text-sm text-slate-700 whitespace-pre-wrap leading-relaxed bg-slate-50 p-3 rounded-lg border border-slate-200 min-h-[180px] sm:min-h-[210px] md:min-h-[240px] overflow-auto">
-            {interpretation}
-          </div>
-        ) : (
-          <p className={placeholderClass}>No data found</p>
-        )
-      )}
-      {tab === 'confidence' && (
-        confidenceWords && confidenceWords.length > 0 ? (
-          <div className="space-y-3 min-h-[180px] sm:min-h-[210px] md:min-h-[240px]">
-            {confidenceText && (
-              <p className="text-xs sm:text-sm text-slate-700 leading-relaxed bg-white p-3 rounded-lg border border-slate-200">
-                {confidenceText}
-              </p>
-            )}
-            <div className="flex flex-wrap gap-1.5 bg-slate-50 p-3 rounded-lg border border-slate-200">
-              {confidenceWords.map((word, idx) => (
-                <div
-                  key={idx}
-                  className={`flex flex-col items-center justify-center rounded-lg border px-2.5 py-1.5 min-w-[64px] ${confidenceTierClass(word.confidence)}`}
-                >
-                  <span className="text-sm">{word.text}</span>
-                  <span className="text-sm font-bold">{Math.round((word.confidence ?? 0) * 100)}%</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <p className={placeholderClass}>No data found</p>
-        )
-      )}
-    </div>
-  )
-}
-
-/**
- * The OCR review pane for a video answer: a custom player on the left with a
- * tick on its progress bar for every transcript segment ("key point"), and the
- * same OCR transcription / Raw LaTeX / Interpretation tabs used by every other
- * answer type on the right. Clicking a tick or a transcript row seeks the
- * video there; the segment under the current playhead highlights
- * automatically. Renders both grid cells of the review card's "Side-by-side
- * Content" row, in place of the image/audio pane + OCR text pane pair used
- * for the other answer types.
- */
-const VideoAnswerWithTranscript = ({
-  src,
-  label,
-  segments,
-  transcriptionLatex,
-  interpretation,
-}: {
-  src: string
-  label: string
-  segments: Array<{
-    text: string
-    start: number
-    end: number
-    speaker?: string
-    words?: Array<{ text: string; confidence?: number }>
-  }>
-  transcriptionLatex?: string
-  interpretation?: string
-}) => {
-  const videoRef = React.useRef<HTMLVideoElement>(null)
-  const transcriptRef = React.useRef<HTMLDivElement>(null)
-  const [isPlaying, setIsPlaying] = useState(false)
-  const [currentTime, setCurrentTime] = useState(0)
-  const [duration, setDuration] = useState(0)
-  // Which segments' word-level confidence breakdown is open. Several can be
-  // open at once - there is no reason opening one should close another.
-  const [expandedSegments, setExpandedSegments] = useState<Set<number>>(new Set())
-  const toggleWordConfidence = (idx: number) => {
-    setExpandedSegments(prev => {
-      const next = new Set(prev)
-      if (next.has(idx)) next.delete(idx)
-      else next.add(idx)
-      return next
-    })
-  }
-
-  // A click anywhere outside the transcript list collapses every open
-  // word-confidence panel, the same dismiss behavior as a popover.
-  useEffect(() => {
-    if (expandedSegments.size === 0) return
-    const handleOutsideClick = (e: MouseEvent) => {
-      if (transcriptRef.current && !transcriptRef.current.contains(e.target as Node)) {
-        setExpandedSegments(new Set())
-      }
-    }
-    document.addEventListener('mousedown', handleOutsideClick)
-    return () => document.removeEventListener('mousedown', handleOutsideClick)
-  }, [expandedSegments])
-
-  // Every word across every segment, flattened for the Confidence score tab
-  // (which shows one continuous list of chips rather than the per-segment,
-  // expand-to-see breakdown below).
-  const allWords = React.useMemo(
-    () => segments.flatMap(seg => seg.words ?? []),
-    [segments]
-  )
-
-  // Averaged across every word in every segment, not just the active one, so
-  // it reads as one quality signal for the whole transcript.
-  const averageConfidencePct = React.useMemo(() => {
-    const confidences = segments.flatMap(seg => (seg.words ?? []).map(w => w.confidence).filter((c): c is number => typeof c === 'number'))
-    if (confidences.length === 0) return null
-    return Math.round((confidences.reduce((sum, c) => sum + c, 0) / confidences.length) * 100)
-  }, [segments])
-
-  const activeIndex = segments.findIndex(seg => currentTime >= seg.start && currentTime < seg.end)
-
-  // Keeps the active row in view as the video plays, without fighting a user
-  // who is scrolling the list themselves at that moment.
-  useEffect(() => {
-    if (activeIndex < 0) return
-    const row = transcriptRef.current?.querySelector(`[data-segment-index="${activeIndex}"]`)
-    row?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-  }, [activeIndex])
-
-  const seekTo = (seconds: number) => {
-    const video = videoRef.current
-    if (!video) return
-    video.currentTime = seconds
-    setCurrentTime(seconds)
-    void video.play()
-  }
-
-  const togglePlay = () => {
-    const video = videoRef.current
-    if (!video) return
-    if (video.paused) void video.play()
-    else video.pause()
-  }
-
-  return (
-    <>
-      {/* Left: the video and its controls */}
-      <div className="p-3 sm:p-4">
-        <div className="flex items-center gap-1.5 mb-2">
-          <Video className="w-4 h-4 text-rose-600" />
-          <span className="text-xs font-medium text-slate-600">Answer Video</span>
-          <span className="text-[11px] text-slate-400 ml-auto truncate max-w-[55%]" title={label}>
-            {label}{duration > 0 ? ` · ${formatRecordingClock(Math.floor(duration))}` : ''}
-          </span>
-        </div>
-        <div className="rounded-lg overflow-hidden bg-slate-900">
-          <video
-            ref={videoRef}
-            src={src}
-            className="w-full max-h-64 sm:max-h-72 bg-black"
-            onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-            onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
-            onPlay={() => setIsPlaying(true)}
-            onPause={() => setIsPlaying(false)}
-            onEnded={() => setIsPlaying(false)}
-            onContextMenu={(e) => e.preventDefault()}
-            controlsList="nodownload"
-          />
-          <div className="bg-slate-800 px-3 py-2.5 space-y-1.5">
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={togglePlay}
-                className="shrink-0 inline-flex items-center justify-center h-7 w-7 rounded-full bg-white/10 text-white hover:bg-white/20 transition-colors"
-                aria-label={isPlaying ? 'Pause' : 'Play'}
-              >
-                {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-              </button>
-              <span className="text-[11px] text-slate-300 tabular-nums shrink-0">
-                {formatRecordingClock(Math.floor(currentTime))} / {formatRecordingClock(Math.floor(duration))}
-              </span>
-              {/* Progress bar with one tick per transcript segment start ("key point") */}
-              <div
-                className="relative flex-1 h-1.5 rounded-full bg-slate-600 cursor-pointer"
-                onClick={(e) => {
-                  if (!duration) return
-                  const rect = e.currentTarget.getBoundingClientRect()
-                  const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width))
-                  seekTo(ratio * duration)
-                }}
-              >
-                <div
-                  className="absolute inset-y-0 left-0 rounded-full bg-emerald-400 pointer-events-none"
-                  style={{ width: `${duration ? (currentTime / duration) * 100 : 0}%` }}
-                />
-                {duration > 0 && segments.map((seg, idx) => (
-                  <div
-                    key={idx}
-                    title={`Key point at ${formatRecordingClock(Math.floor(seg.start))}`}
-                    className="absolute top-1/2 -translate-y-1/2 w-0.5 h-2.5 bg-amber-400 rounded-sm cursor-pointer"
-                    style={{ left: `${Math.min(100, (seg.start / duration) * 100)}%` }}
-                    onClick={(e) => { e.stopPropagation(); seekTo(seg.start) }}
-                  />
-                ))}
-              </div>
-            </div>
-            <p className="text-[10px] text-slate-400 flex items-center gap-1">
-              <span className="inline-block w-1.5 h-1.5 bg-amber-400 rounded-sm" />
-              = key point found (click to jump)
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* Right: tabbed OCR results - same OCR transcription / Raw LaTeX /
-          Interpretation tabs used by the image and audio answer panes. */}
-      <div className="p-3 sm:p-4">
-        <OcrResultTabs
-          transcriptionLatex={transcriptionLatex}
-          interpretation={interpretation}
-          confidenceText={segments.map(seg => seg.text).join(' ')}
-          confidenceWords={allWords}
-          ocrContent={
-            <>
-              <div className="flex items-center gap-1.5 mb-2">
-                <span className="text-xs font-medium text-slate-600">Transcript</span>
-                {averageConfidencePct !== null && (
-                  <span className="ml-auto text-[11px] text-slate-500 font-medium">
-                    Avg confidence {averageConfidencePct}%
-                  </span>
-                )}
-              </div>
-              {segments.length === 0 ? (
-                <div className="text-xs text-slate-500 bg-slate-50 rounded-lg border border-slate-200 p-3">
-                  No data found
-                </div>
-              ) : (
-                <div ref={transcriptRef} className="space-y-1.5 max-h-64 sm:max-h-72 overflow-y-auto pr-1">
-                  {segments.map((seg, idx) => {
-              const hasWords = Array.isArray(seg.words) && seg.words.length > 0
-              const isExpanded = expandedSegments.has(idx)
-              return (
-                <div
-                  key={idx}
-                  data-segment-index={idx}
-                  className={`rounded-lg border transition-colors ${
-                    idx === activeIndex
-                      ? 'border-emerald-300 bg-emerald-50'
-                      : 'border-transparent hover:bg-slate-50'
-                  }`}
-                >
-                  <div className="flex items-start gap-2.5 px-2.5 py-2">
-                    <button
-                      type="button"
-                      onClick={() => seekTo(seg.start)}
-                      className="flex-1 min-w-0 flex items-start gap-2.5 text-left"
-                    >
-                      <span className="shrink-0 text-[11px] font-mono text-slate-500 bg-slate-100 rounded px-1.5 py-0.5 mt-0.5">
-                        {formatRecordingClock(Math.floor(seg.start))}
-                      </span>
-                      <span className="text-sm text-slate-700 leading-relaxed">{seg.text}</span>
-                    </button>
-                    {hasWords && (
-                      <button
-                        type="button"
-                        onClick={() => toggleWordConfidence(idx)}
-                        title={isExpanded ? 'Hide word confidence' : 'Show word confidence'}
-                        aria-label={isExpanded ? 'Hide word confidence' : 'Show word confidence'}
-                        className="shrink-0 inline-flex items-center justify-center h-6 w-6 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
-                      >
-                        {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-                      </button>
-                    )}
-                  </div>
-                  {/* Word-level confidence: >=80% green, <40% red, otherwise orange. */}
-                  {hasWords && isExpanded && (
-                    <div className="flex flex-wrap gap-1.5 px-2.5 pb-2.5 pl-[62px]">
-                      {seg.words!.map((word, wIdx) => (
-                        <div
-                          key={wIdx}
-                          className={`flex flex-col items-center justify-center rounded-lg border px-2.5 py-1.5 min-w-[64px] ${confidenceTierClass(word.confidence)}`}
-                        >
-                          <span className="text-sm">{word.text}</span>
-                          <span className="text-sm font-bold">{Math.round((word.confidence ?? 0) * 100)}%</span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )
-                  })}
-                </div>
-              )}
-            </>
-          }
-        />
-      </div>
-    </>
-  )
-}
-
-/**
- * The recording attached to a question, played in place of the upload box.
- *
- * The object URL lives and dies with this component, so switching questions or
- * removing the file never leaks it.
- */
-const AttachedAudioPreview = ({ file, onRemove }: { file: File; onRemove: () => void }) => {
-  const [url, setUrl] = useState<string | null>(null)
-
-  useEffect(() => {
-    const objectUrl = URL.createObjectURL(file)
-    setUrl(objectUrl)
-    return () => URL.revokeObjectURL(objectUrl)
-  }, [file])
-
-  return (
-    <div className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-4">
-      <div className="flex items-start justify-between gap-3 mb-3">
-        <div className="flex items-center gap-2 min-w-0">
-          <AudiotrackOutlinedIcon className="w-5 h-5 text-indigo-600 shrink-0" />
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-slate-800 truncate" title={file.name}>{file.name}</p>
-            <p className="text-[11px] text-slate-500">{(file.size / 1024).toFixed(1)} KB</p>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={onRemove}
-          title="Remove this recording"
-          aria-label={`Remove ${file.name}`}
-          className="shrink-0 inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-red-200 bg-white text-xs font-medium text-red-600 hover:bg-red-50 hover:border-red-300 transition-colors"
-        >
-          <Trash2 className="w-3.5 h-3.5" />
-          Remove
-        </button>
-      </div>
-      {url && (
-        <audio
-          src={url}
-          controls
-          controlsList="nodownload noplaybackrate"
-          onContextMenu={(e) => e.preventDefault()}
-          className="w-full"
-        />
-      )}
-    </div>
-  )
-}
-
-// CapturedClipPreview (Live Capture clip playback) removed along with the
-// Live Capture feature - audio upload is file-or-mic only now.
-
-// How many questions a review falls back to when the subject has no question
-// bank: Standalone Mode has no subject at all, and question-data can come back
-// empty for one. Config Settings' Max Questions overrides it where it is set.
-const PREDEFINED_QUESTION_COUNT = 10
-
-// One question in the per-question popup accepts at most this many images.
-const QFLOW_MAX_IMAGES_PER_QUESTION = 5
-
-// One question in the per-question popup accepts at most this many recordings.
-const QFLOW_MAX_AUDIO_PER_QUESTION = 3
-
-/**
- * list-workspace and create-workspace carry the kind of answers a workspace holds
- * in standardCount: 0 images, 1 audio, 2 video. Read and written only through the
- * two helpers below, so the numbers live in one place.
- */
-type WorkspaceKind = 'image' | 'audio' | 'video'
-
-const workspaceKindOf = (standardCount?: number | string | null): WorkspaceKind => {
-  const value = Number(standardCount ?? 0)
-  return value === 2 ? 'video' : value === 1 ? 'audio' : 'image'
-}
-
-const standardCountForMode = (mode: WorkspaceKind) =>
-  mode === 'video' ? 2 : mode === 'audio' ? 1 : 0
-
-interface Workspace {
-  id: string
-  name: string
-  createdAt: string
-  fileCount: number
-  totalSize: number
-  candidateCount: number
-  /** 0 = images, 1 = audio, 2 = video. See workspaceKindOf. */
-  standardCount?: number
-  totalTokenUsage?: number
-  userCode?: string
-  status: "active" | "completed" | "archived"
-  uploadedFolders?: UploadedFolder[]
-}
-
-
-interface CandidateData {
-  id: string
-  candidateName: string
-  registrationName: string
-  centreName: string
-  centreAddress: string
-  phase1: PhaseStatus
-  phase2: PhaseStatus
-  phase3: PhaseStatus
-  // Raw backend flags/fields used for UI decisions
-  rawSegmentationStatus?: number
-  rawApprovedStatus?: number
-  rawOcrStatus?: number
-  rawMarkingStatus?: number
-  isReview?: number
-  noqMarker?: number
-  multiqMarker?: number
-  segmentData?: string
-  ocrData?: string
-  answerSheets?: AnswerSheetPage[]
-  segmentImages?: SegmentImage[]
-  evaluationData?: EvaluationData
-  evaluationMarks?: number
-  maxMarks?: number
-  quickApprove?: boolean
-  standardsMet?: { met: number; total: number }
-  orgCode?: string
-  subjectCode?: string
-  category?: string
-  userCode?: string
-  /** Video answers only (OCR+Evaluation, no Segmentation/Indexing): the first
-   *  uploaded video's file name and an approximate length in seconds, read
-   *  from this same candidate-process-data response's ocr_extracted_text. */
-  videoFileName?: string
-  videoDurationSec?: number
-}
-
-const isUserCodeMismatch = (apiUserCode?: string | null) => {
-  if (!apiUserCode || apiUserCode.trim() === '') return true; // Require an explicit match to enable
-
-  const possibleCodes = [
-    sessionStorage.getItem('userCode'),
-    sessionStorage.getItem('usercode'),
-    sessionStorage.getItem('username'),
-    sessionStorage.getItem('UserNameDetails'),
-    sessionStorage.getItem('displayName')
-  ];
-
-  try {
-    const raw = sessionStorage.getItem('userInfo')
-    if (raw) {
-      const info = JSON.parse(raw)
-      if (info?.username) possibleCodes.push(info.username)
-      if (info?.UserNameDetails) possibleCodes.push(info.UserNameDetails)
-      if (info?.userName) possibleCodes.push(info.userName)
-      if (info?.userCode) possibleCodes.push(info.userCode)
-      if (info?.usercode) possibleCodes.push(info.usercode)
-    }
-  } catch (e) { }
-
-  const normalizedApiUserCode = apiUserCode.trim().toLowerCase();
-
-  // If apiUserCode matches ANY of our known user identifiers, it's NOT a mismatch
-  const isMatch = possibleCodes.some(code => code && code.toString().trim().toLowerCase() === normalizedApiUserCode);
-
-  return !isMatch;
-}
-
-const StatusBadge = ({
-  status,
-  clickable = false,
-  onClick,
-  afterLabel
-}: {
-  status: string
-  clickable?: boolean
-  onClick?: () => void
-  afterLabel?: React.ReactNode
-}) => {
-  const config = {
-    "yet-to-segmentation": {
-      icon: Clock,
-      label: "Yet to Segmentation",
-      className: "bg-slate-50 text-slate-600 border-slate-200"
-    },
-    "yet-to-ocr": {
-      icon: Clock,
-      label: "Yet to OCR",
-      className: "bg-slate-50 text-slate-600 border-slate-200"
-    },
-    "yet-to-evaluation": {
-      icon: Clock,
-      label: "Yet to Evaluate",
-      className: "bg-slate-50 text-slate-600 border-slate-200"
-    },
-    "in-progress": {
-      icon: Loader2,
-      label: "In Progress",
-      className: "bg-blue-50 text-blue-700 border-blue-200",
-      animate: true
-    },
-    pending: {
-      icon: CheckCircle,
-      label: "Approved",
-      className: "bg-teal-50 text-teal-700 border-teal-200"
-    },
-    completed: {
-      icon: CheckCircle,
-      label: "Completed",
-      className: "bg-emerald-50 text-emerald-700 border-emerald-200"
-    },
-    approved: {
-      icon: CheckCircle,
-      label: "Approved",
-      className: "bg-teal-50 text-teal-700 border-teal-200"
-    },
-    stopped: {
-      icon: StopCircle,
-      label: "Stopped",
-      className: "bg-red-50 text-red-700 border-red-200"
-    }
-  }[status] || {
-    icon: Clock,
-    label: "Unknown",
-    className: "bg-gray-50 text-gray-500 border-gray-200"
-  }
-
-  const Icon = config.icon
-  // Only the running state carries an icon: a small spinner, so a stage that is
-  // still working is obvious at a glance. The settled states stay text-only.
-  const showSpinner = (config as { animate?: boolean }).animate === true
-
-  const badge = (
-    <button
-      type="button"
-      onClick={clickable ? onClick : undefined}
-      disabled={!clickable}
-      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-medium ${config.className} ${clickable ? 'cursor-pointer hover:ring-2 hover:ring-teal-300 transition-all' : 'cursor-not-allowed pointer-events-none'
-        }`}
-    >
-      {showSpinner && <Icon className="w-3 h-3 animate-spin shrink-0" aria-hidden="true" />}
-      <span>{config.label}</span>
-      {afterLabel}
-    </button>
-  )
-
-  if (clickable) return badge
-
-  // A stage that has not finished has nothing to open. The cursor lives on this
-  // wrapper because a disabled button swallows hover styling of its own, which is
-  // the same reason the other blocked actions on this page are wrapped too.
-  return (
-    <span
-      className="inline-flex cursor-not-allowed"
-      title={`${config.label} - available once this stage is completed`}
-    >
-      {badge}
-    </span>
-  )
-}
-
-/**
- * Colours the evaluation score chip.
- *
- * The pass mark comes solely from the configuration API - the subject override
- * when one exists, otherwise the global threshold; both are resolved by the
- * caller. localStorage and the old hardcoded 40 are deliberately not consulted,
- * so the colour always reflects the configured value and nothing else.
- *
- * With no configured threshold there is nothing to judge the score against, so
- * the chip stays neutral rather than guessing.
- */
-const getEvaluationScoreChipClasses = (marks: number, maxMarks?: number, apiThreshold?: number | null) => {
-  if (typeof apiThreshold !== 'number' || isNaN(apiThreshold)) {
-    return 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
-  }
-
-  const denomRaw = Number(maxMarks ?? 100)
-  const denom = denomRaw > 0 ? denomRaw : 100
-  const percent = (Number(marks) / denom) * 100
-
-  // Green at or above the threshold, red below it.
-  return percent >= apiThreshold
-    ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-    : 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
-}
-
-interface WorkflowStageFlags {
-  segmentation: boolean
-  indexing: boolean
-  ocr: boolean
-  evaluation: boolean
-}
-
-/**
- * What the Create Workspace dialog will accept right now.
- *
- * `zipOnly` lists the extensions a ZIP archive may contain - the stricter rule
- * the configuration asks for, e.g. a Segmentation ZIP holding anything but PDFs
- * is rejected rather than silently filtered. Empty means ZIPs are not accepted.
- */
-interface UploadPolicy {
-  /** 'text' means the stage takes typed OCR text instead of files. */
-  mode: 'files' | 'text'
-  /** Value for an <input type="file"> accept attribute. */
-  accept: string
-  /** Loose-file extensions allowed, without the dot. */
-  allowedExts: string[]
-  /** The only extension permitted inside a ZIP, or null when ZIPs are not accepted. */
-  zipOnly: string[]
-  allowFolder: boolean
-  allowZip: boolean
-  /** Shown under the dropzone; mirrors the wording already used on this page. */
-  hint: string
-  /** Used in rejection messages so they name what was expected. */
-  expected: string
-  /** Label for the single file-picker button. */
-  buttonLabel: string
-  /** The upload shapes listed under the dialog title. */
-  allowedStructures: string[]
-}
-
-/**
- * Resolves the active upload rules from the workflowStages configuration.
- *
- * Stages are checked in pipeline order - Segmentation, Indexing, OCR, then
- * Evaluation - so when several are enabled the earliest one owns the upload
- * step, matching the order the existing endpoints already run in.
- */
-const getUploadPolicy = (stages: WorkflowStageFlags): UploadPolicy => {
-  if (stages.segmentation) {
-    return {
-      mode: 'files',
-      accept: '.pdf,.zip',
-      allowedExts: ['pdf'],
-      zipOnly: ['pdf'],
-      allowFolder: true,
-      allowZip: true,
-      hint: 'Supports PDF files, ZIP archives, or folders containing PDFs',
-      expected: 'PDF files, a folder of PDFs, or a ZIP containing only PDFs',
-      buttonLabel: 'PDF / ZIP Files',
-      allowedStructures: ['Single PDF', 'Folder containing PDF(s)', 'ZIP archive (folders → PDF(s)'],
-    }
-  }
-
-  if (stages.indexing) {
-    return {
-      mode: 'files',
-      accept: '.zip',
-      allowedExts: [],
-      zipOnly: ['png', 'jpg' ],
-      allowFolder: false,
-      allowZip: true,
-      hint: 'Supports a ZIP archive containing Folder(s) -> PNG and JPG images only',
-      expected: 'a ZIP containing only PNG or JPG images',
-      buttonLabel: 'Upload ZIP File',
-      allowedStructures: ['A single ZIP file containing Folder(s) -> PNG or JPG image(s) only'],
-    }
-  }
-
-  if (stages.ocr) {
-    return {
-      mode: 'files',
-      accept: '.png,.jpg ',
-      allowedExts: ['png', 'jpg'],
-      zipOnly: [],
-      allowFolder: false,
-      allowZip: false,
-      hint: 'Supports single or multiple PNG, JPG image(s)',
-      expected: 'PNG or JPG images',
-      buttonLabel: 'Upload Images',
-      allowedStructures: ['Images (PNG/JPG/JPEG)'],
-    }
-  }
-
-  if (stages.evaluation) {
-    return {
-      mode: 'text',
-      accept: '',
-      allowedExts: [],
-      zipOnly: [],
-      allowFolder: false,
-      allowZip: false,
-      hint: 'Paste the OCR extracted text that needs to be evaluated',
-      expected: 'OCR text',
-      buttonLabel: '',
-      allowedStructures: [],
-    }
-  }
-
-  // No stage configured yet - fall back to the page's historical behaviour.
-  return {
-    mode: 'files',
-    accept: '.pdf,.zip',
-    allowedExts: ['pdf'],
-    zipOnly: ['pdf'],
-    allowFolder: true,
-    allowZip: true,
-    hint: 'Supports PDF files, ZIP archives, or folders containing PDFs',
-    expected: 'PDF files',
-    buttonLabel: 'PDF / ZIP Files',
-    allowedStructures: ['Single PDF', 'Folder containing PDF(s)', 'ZIP archive (folders → PDF(s)'],
-  }
-}
-
-/**
- * Checks one loose file against the active policy. ZIPs are judged by their
- * contents elsewhere, so they only need to be permitted here.
- */
-const isFileAllowedByPolicy = (fileName: string, policy: UploadPolicy): boolean => {
-  const parts = String(fileName || '').split('.')
-  const ext = parts.length > 1 ? parts[parts.length - 1].toLowerCase() : ''
-  if (ext === 'zip') return policy.allowZip
-  return policy.allowedExts.includes(ext)
-}
 
 const OCREvaluation = ({
   preselectedSubject,
@@ -1490,7 +96,7 @@ const OCREvaluation = ({
     const { orgcode, custcode, usercode } = getSessionCodes()
     return {
       orgCode: overrideOrgCode !== undefined ? overrideOrgCode : (orgcode || sessionStorage.getItem('orgCode') || 'ICME01'),
-      custCode: overrideCustCode !== undefined ? overrideCustCode : ('ICME'),
+      custCode: overrideCustCode !== undefined ? overrideCustCode : (CUST_CODE),
       userCode: overrideUserCode !== undefined ? overrideUserCode : (usercode || sessionStorage.getItem('userCode') || 'ICME1'),
     }
   }, [overrideOrgCode, overrideCustCode, overrideUserCode])
@@ -1584,7 +190,7 @@ const OCREvaluation = ({
         if (!Number.isFinite(qNum) || qNum <= 0) continue
         if (!perQ || typeof perQ !== 'object') continue
 
-        const hasAnyImage = Object.keys(perQ as Record<string, any>).some((imgPath) => String(imgPath ?? '').trim().length > 0)
+        const hasAnyImage = Object.keys(ocrQuestionPages(perQ)).some((imgPath) => String(imgPath ?? '').trim().length > 0)
         if (hasAnyImage) out.push(qNum)
       }
 
@@ -1776,7 +382,10 @@ const OCREvaluation = ({
 
   const candidatePollIntervalRef = React.useRef<number | null>(null)
   const candidateNextPollAtRef = React.useRef<number | null>(null)
-  const [pollCountdown, setPollCountdown] = useState<number>(Math.ceil(CANDIDATE_POLL_INTERVAL_MS / 1000))
+  // Seconds until the next candidate refresh, shown under the workspace header.
+  // It ticks every second while the list polls, so it lives in a store read only
+  // by <PollCountdownNotice>: a tick re-renders that line, not this whole page.
+  const pollCountdownStoreRef = React.useRef(createValueStore<number>(Math.ceil(CANDIDATE_POLL_INTERVAL_MS / 1000)))
 
   const stopCandidatePolling = React.useCallback(() => {
     if (candidatePollIntervalRef.current != null) {
@@ -1784,7 +393,7 @@ const OCREvaluation = ({
       candidatePollIntervalRef.current = null
     }
     candidateNextPollAtRef.current = null
-    setPollCountdown(Math.ceil(CANDIDATE_POLL_INTERVAL_MS / 1000))
+    pollCountdownStoreRef.current.set(Math.ceil(CANDIDATE_POLL_INTERVAL_MS / 1000))
   }, [])
 
   // Global upload counters used for the advanced pageject_name: resolveSu loader
@@ -1862,16 +471,21 @@ const OCREvaluation = ({
     }
   }, [stopCandidatePolling])
 
+  // This page works against the generic subject - no subject is shown, picked or
+  // confirmed - only where the workflow has no Evaluation stage (or the Cycle page
+  // already opened it that way). With Evaluation a subject is compulsory.
+  const isGenericSubject = !!genericSubjectMode || isGenericSubjectWorkflow()
+
   // Upload Additional Files, and a configuration with no subject step, both hide the
   // subject confirmation and treat it as given, so hold subjectConfirmed at true for as
   // long as that dialog is open. The value the hidden checkbox would have set must not
   // be able to drift back to false, or the Upload / Next button would be disabled with
   // no visible way to enable it.
   React.useEffect(() => {
-    if (showCreateWorkspaceDialog && (isAdditionalUploadMode || genericSubjectMode) && !subjectConfirmed) {
+    if (showCreateWorkspaceDialog && (isAdditionalUploadMode || isGenericSubject) && !subjectConfirmed) {
       setSubjectConfirmed(true)
     }
-  }, [showCreateWorkspaceDialog, isAdditionalUploadMode, genericSubjectMode, subjectConfirmed])
+  }, [showCreateWorkspaceDialog, isAdditionalUploadMode, isGenericSubject, subjectConfirmed])
 
   // Clear stale "workspace already exists" error and fetch config whenever the dialog opens.
   React.useEffect(() => {
@@ -1885,9 +499,17 @@ const OCREvaluation = ({
         setIsConfigLoadingForDialog(true)
         try {
           const orgCode = sessionStorage.getItem('orgCode') || 'ICMELIVE'
-          const custCode = sessionStorage.getItem('customerCode') || sessionStorage.getItem('custcode') || 'ICME'
+          const custCode = sessionStorage.getItem('customerCode') || sessionStorage.getItem('custcode') || CUST_CODE
           const baseUrl = import.meta.env.VITE_AIMARKING_API_BASE || 'https://icmeprod.excelsoftcorp.com/AIMarkingAPI/api'
-          const response = await fetch(`${baseUrl}/get-config-info?OrgCode=${orgCode}&CustCode=${custCode}&AppCode=AImarking`)
+          // Scope to the exact year+cycle this dialog was opened for, same as fetchConfig.
+          const yearCode = sessionStorage.getItem('yearcode') || sessionStorage.getItem('yearCode') || ''
+          const cycleTypeId = sessionStorage.getItem('cycletypeid') || sessionStorage.getItem('cycleTypeId') || ''
+          const cycleCode = sessionStorage.getItem('cyclecode') || sessionStorage.getItem('cycleCode') || ''
+          const dialogConfigParams = new URLSearchParams({ OrgCode: orgCode, CustCode: custCode, AppCode: 'AImarking' })
+          if (yearCode) dialogConfigParams.set('YearCode', yearCode)
+          if (cycleTypeId) dialogConfigParams.set('CycleTypeId', cycleTypeId)
+          if (cycleCode) dialogConfigParams.set('CycleCode', cycleCode)
+          const response = await fetch(`${baseUrl}/get-config-info?${dialogConfigParams.toString()}`)
           if (response.ok) {
             const data = await response.json()
             if (data && data.length > 0 && data[0].configSetting) {
@@ -1916,10 +538,10 @@ const OCREvaluation = ({
   // Resolve the best available subject code for API payloads.
   // Prefer explicit subject code, then current selection's code/value, then any stored subject id as a fallback.
   function resolveSubjectCode(): string {
-    // Standalone Mode has no subject dashboard; every API for it works against
-    // the fixed 'generic' subject, so the code is settled here rather than at
-    // each call site.
-    if (localStorage.getItem('standalone_mode') === '1') return 'generic'
+    // Workflows without Evaluation have no subject step; every API for them works
+    // against the fixed 'generic' subject, so the code is settled here rather
+    // than at each call site. With Evaluation the selected subject is sent.
+    if (isGenericSubjectWorkflow()) return 'generic'
     const sessionCode = sessionStorage.getItem('subjectcode') || sessionStorage.getItem('subjectCode') || sessionStorage.getItem('subject_code') || sessionStorage.getItem('subject') || null
     const sessionId = sessionStorage.getItem('subjectid') || sessionStorage.getItem('subjectId') || sessionStorage.getItem('subject_id') || null
     const matched = subjects.find(s => s.value === selectedSubject)
@@ -2182,7 +804,7 @@ const OCREvaluation = ({
     const sizeMB = file.size / (1024 * 1024)
     if (sizeMB > UPLOAD_CONFIG.maxFileSizeMB) {
       summary.skipped_files.push(name)
-      summary.validation_errors.push(`File too large (${sizeMB.toFixed(1)} MB > ${UPLOAD_CONFIG.maxFileSizeMB} MB): ${name}`)
+      summary.validation_errors.push(`${name} is too large (${sizeMB.toFixed(1)} MB). The maximum file size is ${UPLOAD_CONFIG.maxFileSizeMB} MB.`)
       return 'toobig'
     }
 
@@ -2248,7 +870,7 @@ const OCREvaluation = ({
     // ZIP size check
     const zipSizeMB = zipFile.size / (1024 * 1024)
     if (zipSizeMB > UPLOAD_CONFIG.maxZipSizeMB) {
-      return { valid: false, message: `ZIP too large (${zipSizeMB.toFixed(0)} MB). Maximum is ${UPLOAD_CONFIG.maxZipSizeMB} MB.` }
+      return { valid: false, message: `The ZIP file is too large (${zipSizeMB.toFixed(0)} MB). The maximum size is ${UPLOAD_CONFIG.maxZipSizeMB} MB.` }
     }
 
     // Magic bytes for ZIP
@@ -2257,12 +879,12 @@ const OCREvaluation = ({
       const isZip = [0x50, 0x4B, 0x03, 0x04].every((b, i) => header[i] === b)
       if (!isZip) return { valid: false, message: `${zipFile.name}: The uploaded file appears to be corrupted.` }
     } catch {
-      return { valid: false, message: `${zipFile.name}: Could not read ZIP file.` }
+      return { valid: false, message: `${zipFile.name}: The ZIP file could not be read.` }
     }
 
     let zip: JSZip
     try {
-      zip = await JSZip.loadAsync(zipFile)
+      zip = await (await loadJSZip()).loadAsync(zipFile)
     } catch (e: any) {
       const msg = (e?.message || '').toLowerCase()
       if (msg.includes('password') || msg.includes('encrypted')) {
@@ -2273,7 +895,7 @@ const OCREvaluation = ({
 
     const entries = Object.entries(zip.files)
     if (entries.length === 0) {
-      return { valid: false, message: `${zipFile.name}: No valid Images or PDF files found.` }
+      return { valid: false, message: `${zipFile.name}: No valid image or PDF files found.` }
     }
 
     // Password-protected check: any encrypted entry
@@ -2291,7 +913,7 @@ const OCREvaluation = ({
     }
     const extractedMB = totalExtractedBytes / (1024 * 1024)
     if (extractedMB > UPLOAD_CONFIG.maxExtractedSizeMB) {
-      return { valid: false, message: `ZIP extraction would exceed ${UPLOAD_CONFIG.maxExtractedSizeMB} MB. Possible ZIP bomb detected.` }
+      return { valid: false, message: `The ZIP file expands to more than ${UPLOAD_CONFIG.maxExtractedSizeMB} MB, which exceeds the allowed limit.` }
     }
 
     // Recursively scan all entries (unlimited depth)
@@ -2335,7 +957,7 @@ const OCREvaluation = ({
         if (!uploadPolicy.zipOnly.includes(ext)) {
           return {
             valid: false,
-            message: `${zipFile.name}: contains ${fileName}. Expected ${uploadPolicy.expected}.`,
+            message: `${zipFile.name} contains ${fileName}. Expected ${uploadPolicy.expected}.`,
           }
         }
       } else if (!_isAllowedExt(fileName)) {
@@ -2355,7 +977,7 @@ const OCREvaluation = ({
     }
 
     if (validInZip === 0) {
-      return { valid: false, message: 'No valid Images or PDF files found.' }
+      return { valid: false, message: 'No valid image or PDF files found.' }
     }
 
     const overLimit = findFolderOverPredefinedLimit(imagesPerFolder)
@@ -2375,11 +997,11 @@ const OCREvaluation = ({
     isFolderUpload: boolean,
     isAdditional: boolean = false
   ): Promise<{ valid: boolean; message?: string; popup?: boolean }> => {
-    if (!files || files.length === 0) return { valid: false, message: 'No valid Images or PDF files found.' }
+    if (!files || files.length === 0) return { valid: false, message: 'No valid image or PDF files found.' }
 
     // Max files count check
     if (files.length > UPLOAD_CONFIG.maxFilesCount) {
-      return { valid: false, message: `Too many files (${files.length}). Maximum allowed is ${UPLOAD_CONFIG.maxFilesCount}.` }
+      return { valid: false, message: `Too many files (${files.length}). The maximum is ${UPLOAD_CONFIG.maxFilesCount} files per upload.` }
     }
 
     const checksumSet = new Set<string>()
@@ -2400,7 +1022,7 @@ const OCREvaluation = ({
 
     if (!workflowStages.segmentation && workflowStages.indexing) {
       if (nonZips.length > 0) {
-        return { valid: false, message: 'Please upload a ZIP file containing images only.' }
+        return { valid: false, message: 'Please upload a ZIP file containing only images.' }
       }
     }
 
@@ -2410,16 +1032,16 @@ const OCREvaluation = ({
       const result = await _validateSingleFile(file, checksumSet, summary)
       if (result === 'valid') return { valid: true }
       if (result === 'corrupted') return { valid: false, message: 'The uploaded file appears to be corrupted.' }
-      if (result === 'blocked') return { valid: false, message: 'Unsupported file type detected. Only Images and PDF files are allowed.' }
-      if (result === 'toobig') return { valid: false, message: summary.validation_errors[0] || 'File exceeds size limit.' }
-      return { valid: false, message: 'Unsupported file type detected. Only Images and PDF files are allowed.' }
+      if (result === 'blocked') return { valid: false, message: 'Unsupported file type. Only image and PDF files are allowed.' }
+      if (result === 'toobig') return { valid: false, message: summary.validation_errors[0] || 'The file exceeds the size limit.' }
+      return { valid: false, message: 'Unsupported file type. Only image and PDF files are allowed.' }
     }
 
     // ── ZIP path ───────────────────────────────────────────────────────────────
     if (zips.length > 0) {
       // Disallow mixing ZIP + other files
       if (nonZips.length > 0) {
-        return { valid: false, message: 'Mixing files and ZIP uploads is not allowed. Use either ZIP or loose files/folders.' }
+        return { valid: false, message: 'ZIP files cannot be uploaded together with other files. Upload either a ZIP file or individual files and folders.' }
       }
       for (const z of zips) {
         const result = await _validateZipFile(z, checksumSet, summary)
@@ -2427,7 +1049,7 @@ const OCREvaluation = ({
       }
 
       if (!workflowStages.segmentation && workflowStages.indexing && summary.pdfs > 0) {
-        return { valid: false, message: 'PDFs are not allowed under current configuration. Please upload a ZIP file containing images only.' }
+        return { valid: false, message: 'PDF files are not allowed in the current configuration. Please upload a ZIP file containing only images.' }
       }
 
       console.log('[Upload Validation] ZIP summary:', summary)
@@ -2442,20 +1064,20 @@ const OCREvaluation = ({
         // Validate folder structure via webkitRelativePath
         const paths = nonZips.map(f => ((f as any).webkitRelativePath || '').toString())
         if (paths.some(p => !p)) {
-          return { valid: false, message: 'Folder upload missing path information. Please use the folder selector (Upload Folder).' }
+          return { valid: false, message: 'The folder upload is missing path information. Please use the Upload Folder button.' }
         }
 
         // Path traversal check on paths
         const hasBadPath = paths.some(p => _hasMaliciousFilename(p))
-        if (hasBadPath) return { valid: false, message: 'Malicious file paths detected in folder.' }
+        if (hasBadPath) return { valid: false, message: 'Unsafe file paths were detected in the folder.' }
 
         // Check depth
         const tooDeep = paths.some(p => p.split('/').length - 1 > UPLOAD_CONFIG.maxFolderDepth)
-        if (tooDeep) return { valid: false, message: `Folder nesting exceeds maximum depth of ${UPLOAD_CONFIG.maxFolderDepth}.` }
+        if (tooDeep) return { valid: false, message: `Folder nesting exceeds the maximum depth of ${UPLOAD_CONFIG.maxFolderDepth} levels.` }
 
         // Single top-level folder only
         const topFolders = new Set(paths.map(p => p.split('/')[0]))
-        if (topFolders.size > 1) return { valid: false, message: 'Please upload a single folder. Multiple top-level folders found.' }
+        if (topFolders.size > 1) return { valid: false, message: 'Multiple top-level folders found. Please upload a single folder.' }
 
         // Same predefined cap the ZIP path applies, counted per containing folder.
         const imagesPerFolder = new Map<string, number>()
@@ -2498,11 +1120,11 @@ const OCREvaluation = ({
       }
 
       if (blockedAny && summary.pdfs === 0 && summary.images === 0) {
-        return { valid: false, message: 'Unsupported file type detected. Only Images and PDF files are allowed.' }
+        return { valid: false, message: 'Unsupported file type. Only image and PDF files are allowed.' }
       }
 
       if (summary.pdfs === 0 && summary.images === 0) {
-        return { valid: false, message: 'No valid Images or PDF files found.' }
+        return { valid: false, message: 'No valid image or PDF files found.' }
       }
 
       if (summary.duplicates.length > 0) {
@@ -2528,7 +1150,7 @@ const OCREvaluation = ({
 
   const handleManualEvaluation = async () => {
     if (!manualEvalQid.trim() || !manualEvalText.trim()) {
-      toast.error("Please enter both Question Number and OCR Text");
+      toast.error("Enter both a question number and the OCR text.");
       return;
     }
     setIsManualEvalLoading(true);
@@ -2536,7 +1158,7 @@ const OCREvaluation = ({
 
     const payload = {
       org_code: sessionStorage.getItem('orgCode') || 'ICMELIVE',
-      cust_code: 'ICME',
+      cust_code: CUST_CODE,
       subject_code: resolveSubjectCode() || '1',
       subject_name: subjects.find(s => s.value === selectedSubject)?.label || selectedSubject || 'english',
       workspace_name: newWorkspaceName.trim() || 'manual_test_workspace',
@@ -2553,10 +1175,10 @@ const OCREvaluation = ({
     try {
       const response = await axios.post(API_ENDPOINTS.evaluateText, payload);
       setManualEvalResult(response.data);
-      toast.success("Evaluation completed successfully");
+      toast.success("Evaluation completed");
     } catch (err) {
       console.error("Manual evaluation failed", err);
-      toast.error("Evaluation failed. See console for details.");
+      toast.error("Unable to complete the evaluation. Please try again.");
       setManualEvalResult({ error: (err as any).message });
     } finally {
       setIsManualEvalLoading(false);
@@ -2574,25 +1196,25 @@ const OCREvaluation = ({
     uploadControllersRef.current = []
     // UI state will be set after validation succeeds
     if (!newWorkspaceName.trim()) {
-      toast.error("Please enter a workspace name")
+      toast.error("Enter a workspace name.")
       return
     }
     if (newWorkspaceFiles.length === 0) {
-      toast.error("Please upload files")
+      toast.error("Select at least one file to upload.")
       return
     }
 
     // Validate structure one more time before proceeding
     const preValidation = await validateWorkspaceStructure(newWorkspaceFiles, newWorkspaceIsFolder)
     if (!preValidation.valid) {
-      if (!preValidation.popup) toast.error(preValidation.message || 'Invalid upload structure')
+      if (!preValidation.popup) toast.error(preValidation.message || 'Invalid upload structure.')
       return
     }
 
 
     try {
       const orgCode = sessionStorage.getItem('orgCode') || ''
-      const custCode = 'ICME'
+      const custCode = CUST_CODE
       const userCode = sessionStorage.getItem('userCode') || ''
       const subjectEntry = subjects.find(s => s.value === selectedSubject)
       const subjectName = (subjectEntry?.label) || selectedSubject || 'english'
@@ -2622,7 +1244,7 @@ const OCREvaluation = ({
 
       if (uploadCancelledRef.current) return
       if (totalPdfCount <= 0) {
-        toast.error(workflowStages.ocr ? 'No PDF or Image found in selected input' : 'No PDF found in selected input')
+        toast.error(workflowStages.ocr ? 'No PDF or image files found in the selection.' : 'No PDF files found in the selection.')
         return
       }
 
@@ -2635,13 +1257,15 @@ const OCREvaluation = ({
 
       const workspacePayload = {
         orgCode: orgCode || sessionStorage.getItem('orgCode') || 'ICME01',
-        custCode: 'ICME',
+        custCode: CUST_CODE,
         userCode: userCode || sessionStorage.getItem('userCode') || 'icmeuer01',
         subjectCode: subjectCode || 'S1',
         workspaceId: 0,
         workspaceName: newWorkspaceName.trim(),
         candidateCount: 0,
         standardCount: 0,
+        yearCode: sessionStorage.getItem('yearcode') || sessionStorage.getItem('yearCode') || '',
+        cycleCode: sessionStorage.getItem('cyclecode') || sessionStorage.getItem('cycleCode') || '',
       }
 
       let backendWorkspaceId: number | string | null = null
@@ -2651,12 +1275,12 @@ const OCREvaluation = ({
         // If backend indicates workspace name already exists (sp_status F001), prompt user
         if (workspaceData && (workspaceData.sp_status === 'F001' || workspaceData.spStatus === 'F001' || workspaceData.status === 'F001')) {
           // Open the create dialog and show an advanced, dismissible message instead of a toast
-          setWorkspaceNameExistsError('Workspace name already exists. Please provide another name.')
+          setWorkspaceNameExistsError('A workspace with this name already exists. Enter a different name.')
           setShowCreateWorkspaceDialog(true)
           return
         }
         if (!workspaceData || (workspaceData.status !== 'SUCCESS' && workspaceData.status !== 'S001')) {
-          toast.error('Failed to create workspace. Please try again.')
+          toast.error('Unable to create the workspace. Please try again.')
           return
         }
         backendWorkspaceId = workspaceData.outWorkspaceId ?? workspaceData.workspaceId ?? workspaceData.workspace_id
@@ -2665,7 +1289,7 @@ const OCREvaluation = ({
         }
       } catch (ve) {
         console.error('Workspace API call failed', ve)
-        toast.error('Failed to create workspace. Please try again.')
+        toast.error('Unable to create the workspace. Please try again.')
         return
       } finally {
         setIsValidatingName(false)
@@ -2687,6 +1311,8 @@ const OCREvaluation = ({
           // Folder-level mode reads the archive for whichever of the three layouts
           // it uses; the original path keeps its top-level-folders-only reading.
           let candidateNames: string[]
+          // Each candidate's page-image count, sent as save-candidate-info fileCount.
+          let imageCountByCandidate = new Map<string, number>()
           if (folderLevelIndexing) {
             const scan = zipScan ?? await scanZipFileForCandidates(candidateZip)
             if (isZipScanFailure(scan)) {
@@ -2694,12 +1320,15 @@ const OCREvaluation = ({
               return
             }
             candidateNames = scan.candidates.map(candidate => candidate.name)
+            imageCountByCandidate = new Map(scan.candidates.map(candidate => [candidate.name, candidate.imagePaths.length]))
             // Images sitting loose in the ZIP are the candidates themselves, so
             // there is no folder layer to mirror: the archive's own name is left
             // out of both the script path and the upload.
             omitZipFolderNameRef.current = scan.structure === 'images'
           } else {
-            candidateNames = await readZipCandidateFolders(candidateZip)
+            const folders = await readZipCandidateFolders(candidateZip)
+            candidateNames = folders.names
+            imageCountByCandidate = folders.fileCounts
             omitZipFolderNameRef.current = false
           }
           // The upload sends the ZIP under its own name (folder_name), and the
@@ -2709,7 +1338,7 @@ const OCREvaluation = ({
             ? ''
             : candidateZip.name.replace(/\.zip$/i, '').trim()
           if (candidateNames.length === 0) {
-            toast.error('No candidate folders found in the ZIP. Each candidate must be a folder of images.')
+            toast.error('No candidate folders found in the ZIP file. Each candidate must be a folder of images.')
             return
           }
 
@@ -2720,10 +1349,10 @@ const OCREvaluation = ({
             const fresh = candidateNames.filter(name => !existing.has(name.trim().toLowerCase()))
             const skipped = candidateNames.length - fresh.length
             if (skipped > 0) {
-              toast.info(`${skipped} candidate(s) already on this workspace were skipped.`)
+              toast.info(`${skipped} candidate${skipped === 1 ? '' : 's'} already in this workspace ${skipped === 1 ? 'was' : 'were'} skipped.`)
             }
             if (fresh.length === 0) {
-              toast.error('Every candidate in this ZIP is already on the workspace.')
+              toast.error('All candidates in this ZIP file are already in the workspace.')
               return
             }
             candidateNames = fresh
@@ -2753,6 +1382,11 @@ const OCREvaluation = ({
               dateOfExamination: 'N/A',
               countryName: 'N/A',
               workspaceId: backendWorkspaceId,
+              // Every candidate here is a folder (or a single loose file) of page
+              // images: fileType "3" = images, and fileCount is this candidate's
+              // own image count - not the ZIP that carried them.
+              fileType: candidateFileTypeCodeForMode('image'),
+              fileCount: imageCountByCandidate.get(registrationNumber) ?? 0,
               folderName: registrationNumber,
               userCode,
               isValid: 0,
@@ -2761,11 +1395,11 @@ const OCREvaluation = ({
             // bad name cannot cost the whole batch; the original path still stops
             // at the first error exactly as before.
             if (!folderLevelIndexing) {
-              assertStepSucceeded(candidateRes, `Failed to create candidate ${registrationNumber}`)
+              assertStepSucceeded(candidateRes, `Unable to create candidate ${registrationNumber}.`)
               continue
             }
             try {
-              assertStepSucceeded(candidateRes, `Failed to create candidate ${registrationNumber}`)
+              assertStepSucceeded(candidateRes, `Unable to create candidate ${registrationNumber}.`)
               setFolderIndexingProgress(prev => prev && { ...prev, done: prev.done + 1 })
             } catch (perCandidateErr: any) {
               console.error(`Failed to create candidate ${registrationNumber}`, perCandidateErr)
@@ -2776,16 +1410,16 @@ const OCREvaluation = ({
           if (folderLevelIndexing) {
             const failed = folderIndexingProgressRef.current?.failed ?? []
             if (failed.length === candidateNames.length) {
-              toast.error('No candidate could be registered from this ZIP. Nothing was uploaded.')
+              toast.error('No candidates could be registered from this ZIP file. Nothing was uploaded.')
               return
             }
             if (failed.length > 0) {
-              toast.error(`${failed.length} candidate(s) could not be registered: ${failed.join(', ')}. The rest continue.`)
+              toast.error(`${failed.length} candidate${failed.length === 1 ? '' : 's'} could not be registered: ${failed.join(', ')}. The remaining candidates will still be uploaded.`)
             }
           }
         } catch (candidateErr: any) {
           console.error('Failed to create candidates from the ZIP', candidateErr)
-          toast.error(candidateErr?.response?.data?.message || candidateErr?.message || 'Failed to create candidates. Please try again.')
+          toast.error(candidateErr?.response?.data?.message || candidateErr?.message || 'Unable to create candidates. Please try again.')
           return
         } finally {
           setWorkspaceValidationLoading(false)
@@ -2858,7 +1492,6 @@ const OCREvaluation = ({
               fd.append('usercode', userCode)
               fd.append('subject_code', subjectCode || '1')
               fd.append('subject_name', subjectName)
-              fd.append('number_of_questions', '0')
               fd.append('workspace_name', newWorkspaceName.trim())
               // A ZIP of loose images has no folder layer, so its own name is not
               // sent: the pages belong straight to the candidate named after each file.
@@ -2896,9 +1529,9 @@ const OCREvaluation = ({
                   const status = (err as any)?.response?.status
                   const errMsg = (err as any)?.message || ''
                   if (status === 400 || status === 404 || status === 413 || errMsg.includes('413') || errMsg.includes('Network Error')) {
-                    setUploadErrorPopup({ isOpen: true, message: 'Please upload correct data' })
+                    setUploadErrorPopup({ isOpen: true, message: 'The upload could not be processed. Check that the files are valid and try again.' })
                   } else {
-                    setUploadErrorPopup({ isOpen: true, message: 'Failed to upload batch. Please try again.' })
+                    setUploadErrorPopup({ isOpen: true, message: 'Unable to upload this batch of files. Please try again.' })
                   }
                 }
               } finally {
@@ -2918,7 +1551,6 @@ const OCREvaluation = ({
                 fd.append('usercode', userCode)
                 fd.append('subject_code', subjectCode || '1')
                 fd.append('subject_name', subjectName)
-                fd.append('number_of_questions', '0')
                 fd.append('workspace_name', newWorkspaceName.trim())
                 fd.append('folder_name', questionFlowMode ? newWorkspaceCandidateName.trim() : (batch[0]?.folder || ''))
                 fd.append('workspace_id', String(backendWorkspaceId ?? sessionStorage.getItem('workspaceid') ?? '0'))
@@ -2959,9 +1591,9 @@ const OCREvaluation = ({
                     const status = (err as any)?.response?.status
                     const errMsg = (err as any)?.message || ''
                     if (status === 400 || status === 404 || status === 413 || errMsg.includes('413') || errMsg.includes('Network Error')) {
-                      setUploadErrorPopup({ isOpen: true, message: 'Please upload correct data' })
+                      setUploadErrorPopup({ isOpen: true, message: 'The upload could not be processed. Check that the files are valid and try again.' })
                     } else {
-                      setUploadErrorPopup({ isOpen: true, message: 'Failed to upload batch. Please try again.' })
+                      setUploadErrorPopup({ isOpen: true, message: 'Unable to upload this batch of files. Please try again.' })
                     }
                     hasError = true;
                     break;
@@ -3061,6 +1693,8 @@ const OCREvaluation = ({
           UserCode: userCode,
           SubjectCode: lookupSubjectCode || 'generic',
           WorkspaceId: workspaceId,
+          YearCode: sessionStorage.getItem('yearcode') || sessionStorage.getItem('yearCode') || '',
+          CycleCode: sessionStorage.getItem('cyclecode') || sessionStorage.getItem('cycleCode') || '',
         },
         headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache', 'Expires': '0' },
       })
@@ -3098,6 +1732,8 @@ const OCREvaluation = ({
   const [totalFileSize, setTotalFileSize] = useState(0)
   // API configuration fetched dynamically from get-config-info
   const [apiConfig, setApiConfig] = useState<any>(null);
+  // Cutoff the candidate table colours each average OCR confidence against.
+  const ocrConfidenceThreshold = React.useMemo(() => ocrConfidenceThresholdOf(apiConfig?.ocrConfig), [apiConfig]);
   const [isConfigLoading, setIsConfigLoading] = useState(false);
   const [isConfigError, setIsConfigError] = useState(false);
 
@@ -3122,11 +1758,22 @@ const OCREvaluation = ({
     }
   })
 
-  // Effective workflow stages: in standalone mode evaluation is always hidden in the UI.
+  // Effective workflow stages: Standalone Mode hides Evaluation in the UI only
+  // where the generic subject is used. Config Settings also saves Evaluation-only
+  // as Standalone, and that one marks against a real subject - hiding it there
+  // left its candidates with no Evaluation status at all.
   // Backend calls remain unchanged — only rendering is suppressed.
-  const effectiveWorkflowStages = standaloneMode
+  const effectiveWorkflowStages = standaloneMode && isGenericSubject
     ? { ...workflowStages, evaluation: false }
     : workflowStages
+
+  // Evaluation as the only stage: the OCR text is pasted per question rather
+  // than uploaded, so the candidate table has no file type or count to show.
+  const isEvaluationOnlyWorkflow = effectiveWorkflowStages.evaluation
+    && !effectiveWorkflowStages.ocr
+    && !effectiveWorkflowStages.segmentation
+    && !effectiveWorkflowStages.indexing
+  const showCandidateFileColumns = !isEvaluationOnlyWorkflow
 
   // The single source of truth for what this dialog accepts right now. Every
   // accept attribute, dropzone filter and rejection message reads from it, so
@@ -3194,26 +1841,20 @@ const OCREvaluation = ({
 
     const seg = Boolean(stages.segmentation);
     const idx = Boolean(stages.indexing);
-    const ocr = Boolean(stages.ocr);
-    const evalStage = Boolean(stages.evaluation);
 
-    // 1. Segmentation + Indexing
-    if (seg && idx && !ocr && !evalStage) return true;
-    // 2. Indexing + OCR
-    if (!seg && idx && ocr && !evalStage) return true;
-    // 3. Segmentation + Indexing + OCR + Evaluation
-    if (seg && idx && ocr && evalStage) return true;
-    // 4. Indexing + OCR + Evaluation
-    if (!seg && idx && ocr && evalStage) return true;
-    // Also Segmentation + Indexing + OCR (if configured)
-    if (seg && idx && ocr && !evalStage) return true;
-
-    // Fallback: If CandidateInfo is explicitly configured in segmentationConfig or indexingConfig
-    if (apiConfig.segmentationConfig?.CandidateInfo === true || apiConfig.indexingConfig?.CandidateInfo === true) {
-      return true;
+    // Candidate Info is a Segmentation/Indexing concept - without either
+    // running there is no "first page" convention for it to apply to, no
+    // matter what the config's CandidateInfo flag says.
+    if (!seg && !idx) {
+      return false;
     }
 
-    return false;
+    // The combination only decides whether Candidate Info is *relevant* -
+    // the config's own CandidateInfo flag (segmentationConfig or
+    // indexingConfig) is what actually decides enabled vs disabled, so a
+    // workspace with CandidateInfo explicitly false stays disabled instead
+    // of being forced on just because the stage combination supports it.
+    return apiConfig.segmentationConfig?.CandidateInfo === true || apiConfig.indexingConfig?.CandidateInfo === true;
   }, [apiConfig, isConfigLoading, isConfigError, standaloneMode]);
 
   /**
@@ -3224,22 +1865,38 @@ const OCREvaluation = ({
   const isSegmentationOnly =
     workflowStages.segmentation && !workflowStages.indexing && !workflowStages.ocr && !workflowStages.evaluation
 
-  // Standalone Mode running OCR on its own: nothing follows OCR there, so the
-  // candidate table has no approval step to queue and drops Quick Approve.
+  // OCR running on its own: nothing follows OCR there, so the candidate table
+  // has no approval step to queue and drops Quick Approve. Not gated on
+  // `standaloneMode` - SuperAdminDashboard auto-derives that flag from this
+  // exact "exactly one stage selected" condition, so requiring it here too
+  // was redundant, and left this false-negative whenever standaloneMode
+  // (synced from a separate get-config-info call) hadn't caught up yet.
   const isStandaloneOcrOnlyMode =
-    standaloneMode
-    && effectiveWorkflowStages.ocr
+    effectiveWorkflowStages.ocr
     && !effectiveWorkflowStages.segmentation
     && !effectiveWorkflowStages.indexing
     && !effectiveWorkflowStages.evaluation
 
   // A predefined answer script fixes which pages belong to which question up front
   // (Config Settings -> Answer Script Structure), so there are no loose pages to
-  // review: neither the Blank Pages menu nor Quick Approve has anything to offer.
+  // review, so the Blank Pages menu has nothing to offer (Quick Approve drops out
+  // only when Indexing is also the sole stage - see isPredefinedIndexingOnly).
   const isPredefinedAnswerScript = apiConfig?.indexingConfig?.type === 'predefined'
 
+  // Indexing as the only stage, with a predefined answer script: the page-to-
+  // question mapping is fixed up front, so Indexing has nothing left to approve.
+  const isPredefinedIndexingOnly = isPredefinedAnswerScript
+    && workflowStages.indexing
+    && !workflowStages.segmentation
+    && !workflowStages.ocr
+    && !workflowStages.evaluation
+
   // The Quick Approve header and its cells hide together, so the column count stays aligned.
-  const hideQuickApproveColumn = isSegmentationOnly || isStandaloneOcrOnlyMode || isPredefinedAnswerScript
+  // Hidden only for Segmentation alone and for Indexing alone with a predefined
+  // answer script; every other workflow (including OCR-only, where it unlocks
+  // editing the OCR / transcript text, and any predefined combination with
+  // OCR or Evaluation) keeps it.
+  const hideQuickApproveColumn = isSegmentationOnly || isPredefinedIndexingOnly
 
   // Standalone Mode running Indexing on its own: there are no subject questions
   // to read, so the question header card would carry nothing the rail does not
@@ -3271,20 +1928,24 @@ const OCREvaluation = ({
   const isAudioUploadMode = standaloneUploadMode === 'audio'
   const isVideoUploadMode = standaloneUploadMode === 'video'
   const isRecordedUploadMode = isAudioUploadMode || isVideoUploadMode
+  // Upload dialog wording for the chosen Category. The upload policy describes
+  // page images, so an audio or video upload names its own files instead.
+  const uploadCategoryNoun = supportsAudioUpload && isVideoUploadMode ? 'Video' : supportsAudioUpload && isAudioUploadMode ? 'Audio' : 'Images'
 
   // The candidate table's status filter is dropped for Segmentation-only workspaces
   // and in Standalone Mode, where a single stage carries every status.
   const hideStatusFilter = isSegmentationOnly || standaloneMode
 
-  // Candidate table: "Video file" + "Length" columns only for this exact
-  // combination - OCR + Evaluation, no Segmentation/Indexing - on a video-kind
-  // workspace. Every other configuration keeps the table exactly as it was.
-  const isVideoCandidateTable =
-    workspaceKindOf(selectedWorkspace?.standardCount) === 'video'
-    && effectiveWorkflowStages.ocr
-    && effectiveWorkflowStages.evaluation
-    && !effectiveWorkflowStages.segmentation
-    && !effectiveWorkflowStages.indexing
+
+  // Number of columns the candidate table renders, so full-width rows (the
+  // folder group header and the empty-state row) span all of them.
+  const candidateTableColSpan =
+    2 // checkbox, Candidate Number(s)
+    + (showCandidateFileColumns ? 2 : 0) // File type, Count
+    + ((effectiveWorkflowStages.segmentation || effectiveWorkflowStages.indexing) ? 1 : 0)
+    + (effectiveWorkflowStages.ocr ? 1 : 0)
+    + (effectiveWorkflowStages.evaluation ? 1 : 0)
+    + (!hideQuickApproveColumn ? 1 : 0)
 
   // The column, filter and dialog title name only the stages actually running:
   // "Segmentation", "Indexing", or both together.
@@ -3293,7 +1954,7 @@ const OCREvaluation = ({
     const idx = workflowStages.indexing
     if (seg && !idx) return 'Segmentation'
     if (idx && !seg) return 'Indexing'
-    return 'Segmentation Indexing'
+    return 'Segmentation & Indexing'
   })()
 
   /**
@@ -3356,7 +2017,7 @@ const OCREvaluation = ({
       URL.revokeObjectURL(objectUrl)
     } catch (e) {
       console.error('Failed to download segmented image', e)
-      toast.error('Failed to download image')
+      toast.error(e instanceof Error && e.message === IMAGE_CORS_BLOCKED_MESSAGE ? e.message : 'Unable to download the image. Please try again.')
     }
   }
 
@@ -3367,22 +2028,25 @@ const OCREvaluation = ({
   /**
    * Reads an image's bytes for saving.
    *
-   * The repo serves images without an Access-Control-Allow-Origin header, so
-   * <img> renders them but a direct fetch() is blocked by CORS. Reading the
-   * bytes therefore goes through a same-origin path (/ICMEOcrRepo/...), which
-   * the dev server proxies and which is a plain relative URL when the app is
-   * hosted alongside the repo. The absolute URL is still tried as a fallback,
-   * so nothing breaks if the host starts sending CORS headers.
+   * The repo and blob hosts serve images without an Access-Control-Allow-Origin
+   * header, so <img> renders them but a direct fetch() is blocked by CORS.
+   *
+   * In development the read goes first through the dev server's proxy for that
+   * host (devImageProxyUrl -> /__repo-proxy or /__blob-proxy, set up in
+   * vite.config.ts from VITE_REPO_BASE / VITE_BLOB_REPO_BASE), which fetches
+   * the very same file server-side, so the browser never makes a cross-origin
+   * read. The absolute URL comes after it, for hosts that do send the header.
+   * A production build has no proxy: the absolute URL is the only candidate,
+   * and the repo host must send the CORS header.
    */
   const fetchImageBlob = async (imageUrl: string): Promise<Blob> => {
-    // The image's own repo URL is always tried first, so a download reads exactly
-    // the file the viewer shows. Only in development, where the repo host blocks
-    // cross-origin reads, does it fall back to the dev server's /ICMEOcrRepo proxy,
-    // which fetches the very same file from the same host. A production build has
-    // no such proxy, so the absolute URL is the only candidate there.
+    const candidates: string[] = []
+    const devProxy = devImageProxyUrl(imageUrl)
+    if (devProxy) candidates.push(devProxy)
+    candidates.push(imageUrl)
+    // Older repo paths on ailevate-poc go through the dev server's /ICMEOcrRepo proxy.
     const sameOriginPath = imageUrl.replace(/^https?:\/\/[^/]+/i, '')
-    const canUseDevProxy = import.meta.env.DEV && !!sameOriginPath && sameOriginPath !== imageUrl
-    const candidates = canUseDevProxy ? [imageUrl, sameOriginPath] : [imageUrl]
+    if (import.meta.env.DEV && sameOriginPath.startsWith('/ICMEOcrRepo/')) candidates.push(sameOriginPath)
 
     let lastError: unknown = null
     for (const url of candidates) {
@@ -3406,7 +2070,11 @@ const OCREvaluation = ({
     // A cross-origin fetch that the host does not allow surfaces as a bare
     // TypeError with no status. Name the real cause rather than "failed".
     if (lastError instanceof TypeError) {
-      throw new Error('The image host blocks cross-origin downloads (no Access-Control-Allow-Origin header). Please enable CORS on the backend or set up a reverse proxy on your frontend host.')
+      console.error(
+        `Image download blocked by CORS: ${imageUrl} is served without an Access-Control-Allow-Origin header for ${window.location.origin}. ` +
+        'Add that header on the image server (e.g. IIS customHeaders in the repo site\'s web.config).'
+      )
+      throw new Error(IMAGE_CORS_BLOCKED_MESSAGE)
     }
     throw lastError instanceof Error ? lastError : new Error('Could not read image')
   }
@@ -3428,7 +2096,7 @@ const OCREvaluation = ({
     }
     setDownloadingAllImages(true)
     try {
-      const zip = new JSZip()
+      const zip = new (await loadJSZip())()
       let added = 0
       let firstFailure: any = null
       for (const page of answerSheets) {
@@ -3466,7 +2134,7 @@ const OCREvaluation = ({
       toast.success(`Downloaded ${added} ${format.toUpperCase()} image${added === 1 ? '' : 's'}`)
     } catch (e) {
       console.error('Failed to download segmented images', e)
-      toast.error('Failed to download images')
+      toast.error(e instanceof Error && e.message === IMAGE_CORS_BLOCKED_MESSAGE ? e.message : 'Unable to download the images. Please try again.')
     } finally {
       setDownloadingAllImages(false)
     }
@@ -3541,7 +2209,7 @@ const OCREvaluation = ({
     try {
       const { orgCode, custCode, userCode } = getFinalCodes()
       const subjectCodeRaw = resolveSubjectCode() || 'S1'
-      const subjectCode = localStorage.getItem('standalone_mode') === '1' ? 'generic' : subjectCodeRaw
+      const subjectCode = isGenericSubjectWorkflow() ? 'generic' : subjectCodeRaw
       const workspaceIdRaw = String(selectedWorkspace?.id ?? sessionStorage.getItem('workspaceid') ?? '').trim()
       const workspaceId = /^\d+$/.test(workspaceIdRaw) ? Number(workspaceIdRaw) : workspaceIdRaw
 
@@ -3552,6 +2220,8 @@ const OCREvaluation = ({
           UserCode: userCode,
           SubjectCode: subjectCode,
           WorkspaceId: workspaceId,
+          YearCode: sessionStorage.getItem('yearcode') || sessionStorage.getItem('yearCode') || '',
+          CycleCode: sessionStorage.getItem('cyclecode') || sessionStorage.getItem('cycleCode') || '',
         },
         headers: {
           'Cache-Control': 'no-cache',
@@ -3566,7 +2236,7 @@ const OCREvaluation = ({
       const alreadyExists = details.some(d => normalize(d?.registrationNumber ?? d?.registrationnumber) === wanted)
 
       if (alreadyExists) {
-        toast.error('Candidate already exists. Please enter another name and try.')
+        toast.error('A candidate with this name already exists. Enter a different name.')
         return false
       }
       return true
@@ -3595,18 +2265,23 @@ const OCREvaluation = ({
   // it rather than on every audio uploader on screen.
   const [recordingOwner, setRecordingOwner] = useState<string | null>(null)
   const [savingRecordingOwner, setSavingRecordingOwner] = useState<string | null>(null)
-  const [recordingSeconds, setRecordingSeconds] = useState(0)
+  // The mm:ss clock of the recording in progress. Like the refresh countdown it
+  // ticks every second, so only <RecordingClock> subscribes to it.
+  const recordingSecondsStore = useValueStoreInstance(0)
+  const setRecordingSeconds = recordingSecondsStore.set
   const mediaRecorderRef = React.useRef<MediaRecorder | null>(null)
   const recordedChunksRef = React.useRef<Blob[]>([])
   const recordingTimerRef = React.useRef<number | null>(null)
   const recordingTargetRef = React.useRef<{ ownerId: string; attach: (file: File) => void } | null>(null)
-  const isRecordingBusy = recordingOwner !== null || savingRecordingOwner !== null
+  // A camera take in progress (LiveVideoRecorder reports it), which also locks the
+  // Video File / Live Recording switch like the mic recorder does.
+  const [isVideoRecordingBusy, setIsVideoRecordingBusy] = useState(false)
+  const isRecordingBusy = recordingOwner !== null || savingRecordingOwner !== null || isVideoRecordingBusy
   // Step label shown in the button during processing
   const [standaloneOcrStep, setStandaloneOcrStep] = useState('')
   // True while the standalone OCR create+transcribe+save workflow is running
   const [standaloneOcrLoading, setStandaloneOcrLoading] = useState(false)
   const [standaloneOcrOverlayLoading, setStandaloneOcrOverlayLoading] = useState(false)
-  const [standaloneOcrPopupData, setStandaloneOcrPopupData] = useState<any | null>(null)
   // Standalone OCR has no Image / Audio toggle: the admin's Config Settings choice
   // (configSetting.standaloneInputType) decides it. An additional upload keeps the
   // open workspace's own kind, set when that upload is started. Wherever audio is
@@ -3693,8 +2368,8 @@ const OCREvaluation = ({
       console.error('Failed to start recording', e)
       toast.error(
         e?.name === 'NotAllowedError'
-          ? 'Microphone access was blocked. Allow it in the browser to record.'
-          : 'Could not start recording. Please check your microphone.'
+          ? 'Microphone access was blocked. Allow microphone access in your browser to record.'
+          : 'Unable to start recording. Check your microphone, then try again.'
       )
     }
   }
@@ -3724,7 +2399,7 @@ const OCREvaluation = ({
       toast.success('Recording added')
     } catch (e) {
       console.error('Failed to save the recording', e)
-      toast.error('Could not save the recording. Please try again.')
+      toast.error('Unable to save the recording. Please try again.')
     } finally {
       void audioContext?.close()
       setSavingRecordingOwner(null)
@@ -3759,14 +2434,14 @@ const OCREvaluation = ({
             <div className="flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse" />
               <span className="text-lg font-semibold tabular-nums text-slate-800">
-                {formatRecordingClock(recordingSeconds)}
+                <RecordingClock store={recordingSecondsStore} />
               </span>
             </div>
             <Button type="button" onClick={stopAudioRecording} className="h-9 bg-red-500 hover:bg-red-600 text-white">
               <StopCircle className="w-4 h-4 mr-1.5" />
               Stop &amp; Attach
             </Button>
-            <p className="text-xs text-slate-400">Recording - speak now</p>
+            <p className="text-xs text-slate-400">Recording · speak now</p>
           </>
         ) : (
           <>
@@ -3794,10 +2469,11 @@ const OCREvaluation = ({
   // audioInputSource below (type narrowed to 'upload' | 'record') and the
   // Create Workspace form, which no longer offers a capture option.
 
-  /** The Audio File / Live Recording switch shown above either audio uploader. */
+  /** The File / Live Recording switch shown above an audio uploader - and above
+   *  the per-question video uploader, where Live Recording uses the camera. */
   const renderAudioSourceToggle = () => (
     <div className="flex items-center gap-3 p-3 bg-slate-50 border border-slate-200 rounded-xl">
-      <span className="text-xs font-semibold text-slate-600 uppercase tracking-wider">Audio Source</span>
+      <span className="text-xs font-semibold text-slate-600 uppercase tracking-wider">{isVideoUploadMode ? 'Video Source' : 'Audio Source'}</span>
       <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-lg p-0.5 ml-auto">
         <button
           type="button"
@@ -3808,7 +2484,7 @@ const OCREvaluation = ({
           }`}
         >
           <Upload className="w-3.5 h-3.5" />
-          Audio File
+          {isVideoUploadMode ? 'Video File' : 'Audio File'}
         </button>
         <button
           type="button"
@@ -3818,7 +2494,7 @@ const OCREvaluation = ({
             audioInputSource === 'record' ? 'bg-indigo-500 text-white shadow-sm' : 'text-slate-500 hover:text-slate-700'
           }`}
         >
-          <Mic className="w-3.5 h-3.5" />
+          {isVideoUploadMode ? <Video className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
           Live Recording
         </button>
       </div>
@@ -3962,20 +2638,20 @@ const OCREvaluation = ({
     const answered = getAnsweredQuestions()
 
     if (!newWorkspaceName.trim()) {
-      toast.error('Please enter a workspace name')
+      toast.error('Enter a workspace name.')
       return
     }
     if (!registrationNumber) {
-      toast.error('Please enter a candidate name')
+      toast.error('Enter a candidate name.')
       return
     }
     if (answered.length === 0) {
-      toast.error('Please upload at least one image for a question.')
+      toast.error('Upload at least one image for a question.')
       return
     }
 
     const orgCode = sessionStorage.getItem('orgCode') || ''
-    const custCode = 'ICME'
+    const custCode = CUST_CODE
     const userCode = sessionStorage.getItem('userCode') || ''
     const subjectCode = resolveSubjectCode()
     const subjectName = (subjects.find(s => s.value === selectedSubject)?.label) || selectedSubject || ''
@@ -4002,15 +2678,23 @@ const OCREvaluation = ({
           candidateCount: 0,
           // 0 images, 1 audio, 2 video; the list reads it back to pick its icon.
           standardCount: standardCountForMode(standaloneUploadMode),
+          yearCode: sessionStorage.getItem('yearcode') || sessionStorage.getItem('yearCode') || '',
+          cycleCode: sessionStorage.getItem('cyclecode') || sessionStorage.getItem('cycleCode') || '',
         })
-        const workspaceData = assertStepSucceeded(workspaceRes, 'Failed to create workspace')
+        const workspaceData = assertStepSucceeded(workspaceRes, 'Unable to create the workspace.')
         outWorkspaceId = workspaceData.outWorkspaceId ?? workspaceData.outworkspaceid
         if (!outWorkspaceId) {
-          throw new Error(workspaceData.message || 'Workspace id missing from the create-workspace response')
+          throw new Error(workspaceData.message || 'The server did not return a workspace ID. Please try again.')
         }
       }
 
       // ── Step 2: register the candidate against the generated script path ──
+      // The files this candidate is uploading - the same de-duplication by
+      // name as the upload in Step 3 - described as fileType / fileCount.
+      const candidateUploadNames = new Set<string>()
+      questions.forEach((question, index) => {
+        ;(qFlowImages[getQuestionKey(question.id, index)] ?? []).forEach(file => candidateUploadNames.add(file.name))
+      })
       setEvalWorkflowStep('Saving candidate information...')
       const candidateRes = await axios.post(API_ENDPOINTS.saveCandidateInfo, {
         firstName: 'N/A',
@@ -4029,8 +2713,12 @@ const OCREvaluation = ({
         folderName: '',
         userCode,
         isValid: 0,
+        // "0" PDF, "1" audio, "2" video, "3" images - from the files' own
+        // extensions, falling back to the upload mode.
+        fileType: candidateFileTypeCodeOf([...candidateUploadNames], candidateFileTypeCodeForMode(standaloneUploadMode)),
+        fileCount: candidateUploadNames.size,
       })
-      assertStepSucceeded(candidateRes, 'Failed to save candidate information')
+      assertStepSucceeded(candidateRes, 'Unable to save candidate information.')
 
       // ── Step 3: upload every picked image into that path ──────────────────
       // Flattened across questions but de-duplicated by name: the same file
@@ -4063,7 +2751,7 @@ const OCREvaluation = ({
         const uploadRes = await axios.post(isAudioUpload ? API_ENDPOINTS.uploadAudios : API_ENDPOINTS.uploadPngs, uploadForm)
         // Accepted on HTTP 200; this endpoint does not answer with the S001 envelope.
         if (!uploadRes || uploadRes.status < 200 || uploadRes.status >= 300) {
-          throw new Error(uploadRes?.data?.message || `Failed to upload ${uploadLabel}s`)
+          throw new Error(uploadRes?.data?.message || `Unable to upload the ${uploadLabel}s.`)
         }
       }
 
@@ -4111,13 +2799,23 @@ const OCREvaluation = ({
                 for (const path of Object.keys(perQuestion)) {
                   const fileName = path.split('/').pop() || ''
                   const file = uploads.find(u => u.fileName === fileName)?.file
-                  texts[path] = file ? await transcribeVideoFile(file) : { text: '', segments: [] }
+                  texts[path] = file
+                    ? await transcribeVideoFile(file, {
+                        orgcode: orgCode,
+                        custcode: custCode,
+                        usercode: userCode,
+                        registrationnumber: registrationNumber,
+                        workspaceid: workspaceForAudioRefresh,
+                        qid,
+                        scriptpath: scriptPath,
+                      })
+                    : { transcription: '', transcription_latex: '', interpretation: '' }
                 }
                 videoOcrExtractedText[qid] = texts
               }
 
               const questionsTranscribed = Object.values(videoOcrExtractedText)
-                .filter(perQuestion => Object.values(perQuestion).some(result => result.text.trim().length > 0))
+                .filter(perQuestion => Object.values(perQuestion).some(result => result.transcription.trim().length > 0))
                 .length
 
               const ocrRes = await axios.post(API_ENDPOINTS.saveOcrData, {
@@ -4138,9 +2836,18 @@ const OCREvaluation = ({
                 scriptpath: scriptPath,
                 remainingcount: 0,
                 totalcandidatecount: 1,
+                // Like transcribe-audio for audio: once the transcript is saved the
+                // backend marks OCR complete and queues the evaluation - only when
+                // the workflow config selects Evaluation (and the confidence
+                // Thresholds pass). The response says so under "evaluation".
+                run_evaluation: true,
+                subjectcode: subjectCode,
               })
               if (!ocrRes || ocrRes.status < 200 || ocrRes.status >= 300) {
-                throw new Error(ocrRes?.data?.message || 'Failed to save the video transcription')
+                throw new Error(ocrRes?.data?.message || 'Unable to save the video transcription.')
+              }
+              if (ocrRes.data?.evaluation && !ocrRes.data.evaluation.queued) {
+                console.info('Video evaluation not queued:', ocrRes.data.evaluation.reason)
               }
 
               // candidate-process-data was already pulled (Step 7) right after the
@@ -4166,12 +2873,12 @@ const OCREvaluation = ({
             })
             // Accepted on HTTP 2xx, like the other ICME_OCR endpoints.
             if (!transcribeRes || transcribeRes.status < 200 || transcribeRes.status >= 300) {
-              throw new Error(transcribeRes?.data?.message || 'Failed to transcribe audio')
+              throw new Error(transcribeRes?.data?.message || 'Unable to transcribe the audio.')
             }
           } catch (backgroundError: any) {
             // The upload itself already succeeded and the candidate is listed, so
             // this reports the failure rather than unwinding the submission.
-            const message = backgroundError?.response?.data?.message || backgroundError?.message || `Failed to transcribe the ${isVideoUploadMode ? 'video' : 'audio'}`
+            const message = backgroundError?.response?.data?.message || backgroundError?.message || `Unable to transcribe the ${isVideoUploadMode ? 'video' : 'audio'}.`
             console.error('Background audio processing failed', backgroundError)
             toast.error(message, { duration: 6000 })
           }
@@ -4210,7 +2917,7 @@ const OCREvaluation = ({
         // (S001 created, S002 updated, or none at all), a successful call is
         // always followed by recalculate-standards.
         if (!ocrRes || ocrRes.status < 200 || ocrRes.status >= 300) {
-          throw new Error(ocrRes?.data?.message || 'Failed to save OCR data')
+          throw new Error(ocrRes?.data?.message || 'Unable to save OCR data.')
         }
 
         // ── Step 6: recalculate standards ─────────────────────────────────────
@@ -4218,7 +2925,7 @@ const OCREvaluation = ({
         // endpoint already receives elsewhere. processdata is required by the API
         // and is rebuilt here from the pages just uploaded, since a freshly
         // created workspace has no stored process data yet.
-        setEvalWorkflowStep('Running ...')
+        setEvalWorkflowStep('Running evaluation...')
         const questionPageMapping: Record<string, string[]> = {}
         questions.forEach((question, index) => {
           const key = getQuestionKey(question.id, index)
@@ -4245,19 +2952,21 @@ const OCREvaluation = ({
         })
         // Accepted on HTTP 2xx.
         if (!standardsRes || standardsRes.status < 200 || standardsRes.status >= 300) {
-          throw new Error(standardsRes?.data?.message || 'Failed to run evaluation')
+          throw new Error(standardsRes?.data?.message || 'Unable to run the evaluation.')
         }
 
       }
       // ── Step 7: pull the fresh candidate rows for the new workspace ───────
-      setEvalWorkflowStep('Refreshing candidate process...')
+      setEvalWorkflowStep('Refreshing candidate data...')
       const processRes = await axios.get(API_ENDPOINTS.candidateProcessData, {
         params: {
           OrgCode: orgCode,
           CustCode: custCode,
           UserCode: userCode,
-          SubjectCode: localStorage.getItem('standalone_mode') === '1' ? 'generic' : subjectCode,
+          SubjectCode: isGenericSubjectWorkflow() ? 'generic' : subjectCode,
           WorkspaceId: outWorkspaceId,
+          YearCode: sessionStorage.getItem('yearcode') || sessionStorage.getItem('yearCode') || '',
+          CycleCode: sessionStorage.getItem('cyclecode') || sessionStorage.getItem('cycleCode') || '',
         },
       })
 
@@ -4289,10 +2998,10 @@ const OCREvaluation = ({
       // Left unawaited so the dialog closes as soon as the rows are shown.
       void persistAudioTranscription?.()
 
-      toast.success('Submitted successfully')
+      toast.success('Candidate submitted')
     } catch (e: any) {
       // The API's own message wins; the chain stops here either way.
-      const message = e?.response?.data?.message || e?.message || 'Submission failed'
+      const message = e?.response?.data?.message || e?.message || 'Submission failed. Please try again.'
       console.error('OCR submission failed', e)
       toast.error(message, { duration: 6000 })
     } finally {
@@ -4305,20 +3014,20 @@ const OCREvaluation = ({
     const answered = getAnsweredQuestions()
 
     if (!newWorkspaceName.trim()) {
-      toast.error('Please enter a workspace name')
+      toast.error('Enter a workspace name.')
       return
     }
     if (!registrationNumber) {
-      toast.error('Please enter a candidate name')
+      toast.error('Enter a candidate name.')
       return
     }
     if (answered.length === 0) {
-      toast.error('Please enter OCR text for at least one question.')
+      toast.error('Enter OCR text for at least one question.')
       return
     }
 
     const orgCode = sessionStorage.getItem('orgCode') || ''
-    const custCode = 'ICME'
+    const custCode = CUST_CODE
     const userCode = sessionStorage.getItem('userCode') || ''
     const subjectCode = resolveSubjectCode()
 
@@ -4341,11 +3050,13 @@ const OCREvaluation = ({
           workspaceName: newWorkspaceName.trim(),
           candidateCount: 0,
           standardCount: 0,
+          yearCode: sessionStorage.getItem('yearcode') || sessionStorage.getItem('yearCode') || '',
+          cycleCode: sessionStorage.getItem('cyclecode') || sessionStorage.getItem('cycleCode') || '',
         })
-        const workspaceData = assertStepSucceeded(workspaceRes, 'Failed to create workspace')
+        const workspaceData = assertStepSucceeded(workspaceRes, 'Unable to create the workspace.')
         outWorkspaceId = workspaceData.outWorkspaceId ?? workspaceData.outworkspaceid
         if (!outWorkspaceId) {
-          throw new Error(workspaceData.message || 'Workspace id missing from the create-workspace response')
+          throw new Error(workspaceData.message || 'The server did not return a workspace ID. Please try again.')
         }
       }
 
@@ -4368,8 +3079,12 @@ const OCREvaluation = ({
         folderName: '',
         userCode,
         isValid: 0,
+        // This chain registers the candidate without uploading files
+        // (scriptPath is 'N/A' above), so there's nothing to describe here.
+        fileType: '',
+        fileCount: 0,
       })
-      assertStepSucceeded(candidateRes, 'Failed to save candidate information')
+      assertStepSucceeded(candidateRes, 'Unable to save candidate information.')
 
       // ── Step 3: persist the OCR text captured per question ────────────────
       setEvalWorkflowStep('Saving OCR data...')
@@ -4391,7 +3106,7 @@ const OCREvaluation = ({
         },
       })
       // S002 means the OCR record already existed and was updated - still a success.
-      assertStepSucceeded(ocrRes, 'Failed to save OCR data', ['S001', 'S002'])
+      assertStepSucceeded(ocrRes, 'Unable to save OCR data.', ['S001', 'S002'])
 
       // ── Step 3b: recalculate standards ────────────────────────────────────
       // Every save-ocr-data is followed by recalculate-standards before the flow
@@ -4415,7 +3130,7 @@ const OCREvaluation = ({
       })
       // Accepted on HTTP 2xx.
       if (!evalStandardsRes || evalStandardsRes.status < 200 || evalStandardsRes.status >= 300) {
-        throw new Error(evalStandardsRes?.data?.message || 'Failed to recalculate standards')
+        throw new Error(evalStandardsRes?.data?.message || 'Unable to recalculate standards.')
       }
 
       // ── Step 4: evaluate ──────────────────────────────────────────────────
@@ -4435,18 +3150,20 @@ const OCREvaluation = ({
       // S001 envelope, so HTTP 200 is the success signal here. axios already
       // rejects non-2xx, but this states the contract explicitly.
       if (!evaluationRes || evaluationRes.status < 200 || evaluationRes.status >= 300) {
-        throw new Error(evaluationRes?.data?.message || 'Failed to run evaluation')
+        throw new Error(evaluationRes?.data?.message || 'Unable to run the evaluation.')
       }
 
       // ── Step 5: pull the fresh candidate rows for the new workspace ───────
-      setEvalWorkflowStep('Refreshing candidate process...')
+      setEvalWorkflowStep('Refreshing candidate data...')
       const processRes = await axios.get(API_ENDPOINTS.candidateProcessData, {
         params: {
           OrgCode: orgCode,
           CustCode: custCode,
           UserCode: userCode,
-          SubjectCode: localStorage.getItem('standalone_mode') === '1' ? 'generic' : subjectCode,
+          SubjectCode: isGenericSubjectWorkflow() ? 'generic' : subjectCode,
           WorkspaceId: outWorkspaceId,
+          YearCode: sessionStorage.getItem('yearcode') || sessionStorage.getItem('yearCode') || '',
+          CycleCode: sessionStorage.getItem('cyclecode') || sessionStorage.getItem('cycleCode') || '',
         },
       })
 
@@ -4471,10 +3188,10 @@ const OCREvaluation = ({
       setIsAdditionalUploadMode(false)
       await loadCandidatesForWorkspaceRef.current(workspaceToRefresh, { silent: true, force: true })
 
-      toast.success('Submitted successfully')
+      toast.success('Candidate submitted')
     } catch (e: any) {
       // The API's own message wins; the chain stops here either way.
-      const message = e?.response?.data?.message || e?.message || 'Submission failed'
+      const message = e?.response?.data?.message || e?.message || 'Submission failed. Please try again.'
       console.error('Evaluation submission failed', e)
       toast.error(message, { duration: 6000 })
     } finally {
@@ -4487,8 +3204,8 @@ const OCREvaluation = ({
     if (answered.length === 0) {
       toast.error(
         questionFlowMode === 'images'
-          ? 'Please upload at least one image for a question.'
-          : 'Please enter OCR text for at least one question.'
+          ? 'Upload at least one image for a question.'
+          : 'Enter OCR text for at least one question.'
       )
       return
     }
@@ -4526,9 +3243,21 @@ const OCREvaluation = ({
     setIsConfigError(false);
     try {
       const orgCode = sessionStorage.getItem('orgCode') || sessionStorage.getItem('orgcode') || 'ICMELIVE';
-      const custCode = sessionStorage.getItem('customerCode') || sessionStorage.getItem('custcode') || sessionStorage.getItem('custCode') || 'ICME';
+      const custCode = sessionStorage.getItem('customerCode') || sessionStorage.getItem('custcode') || sessionStorage.getItem('custCode') || CUST_CODE;
       const baseUrl = import.meta.env.VITE_AIMARKING_API_BASE || (typeof API_BASE1 !== 'undefined' ? API_BASE1 : '') || 'https://icmeprod.excelsoftcorp.com/AIMarkingAPI/api';
-      const response = await fetch(`${baseUrl}/get-config-info?OrgCode=${encodeURIComponent(orgCode)}&CustCode=${encodeURIComponent(custCode)}&AppCode=AImarking`, { cache: 'no-store' });
+      // YearCode/CycleTypeId/CycleCode - SubjectDashboard keeps these current in
+      // sessionStorage for the whole time this page is open. Without them, this
+      // reads back the org's base-level config instead of the specific
+      // year+cycle's, which can disagree with what SubjectDashboard already
+      // resolved (e.g. Evaluation on/off) for the exact cycle just picked.
+      const yearCode = sessionStorage.getItem('yearcode') || sessionStorage.getItem('yearCode') || '';
+      const cycleTypeId = sessionStorage.getItem('cycletypeid') || sessionStorage.getItem('cycleTypeId') || '';
+      const cycleCode = sessionStorage.getItem('cyclecode') || sessionStorage.getItem('cycleCode') || '';
+      const configParams = new URLSearchParams({ OrgCode: orgCode, CustCode: custCode, AppCode: 'AImarking' });
+      if (yearCode) configParams.set('YearCode', yearCode);
+      if (cycleTypeId) configParams.set('CycleTypeId', cycleTypeId);
+      if (cycleCode) configParams.set('CycleCode', cycleCode);
+      const response = await fetch(`${baseUrl}/get-config-info?${configParams.toString()}`, { cache: 'no-store' });
       if (response.ok) {
         const rawConfig = await response.json();
         let unwrappedConfig: any = null;
@@ -4608,6 +3337,14 @@ const OCREvaluation = ({
   } | null>(null)
   const [candidateInfoLoading, setCandidateInfoLoading] = useState(false)
   const [ocrReviewCandidate, setOcrReviewCandidate] = useState<CandidateData | null>(null)
+  // "Transcribe recording" panel, opened from the OCR review header for the
+  // candidate under review.
+  const [showTranscribeDialog, setShowTranscribeDialog] = useState(false)
+  // Closing the review (by any path) closes the panel too, so it doesn't
+  // reappear the next time a review opens.
+  useEffect(() => {
+    if (!ocrReviewCandidate) setShowTranscribeDialog(false)
+  }, [ocrReviewCandidate])
   const [isEditing, setIsEditing] = useState(false)
   const [editedSegmentData, setEditedSegmentData] = useState("")
   const [editedOcrData, setEditedOcrData] = useState("")
@@ -4694,6 +3431,9 @@ const OCREvaluation = ({
   const [ocrImageUrlToRawPathByQuestion, setOcrImageUrlToRawPathByQuestion] = useState<Record<string, Record<string, string>> | null>(null)
   // Meta fields needed by save-ocr-data (populated from get-process-data type=2)
   const [ocrSaveMeta, setOcrSaveMeta] = useState<OcrSaveMeta | null>(null)
+  // Each question's non-page keys (subparts, ...) from the type=2 load, left out
+  // of the maps above and put back by OCR Approve (see withOcrQuestionMeta).
+  const ocrQuestionMetaRef = React.useRef<{ registernumber: string; byQuestion: OcrQuestionMeta } | null>(null)
   const [ocrApproveSaving, setOcrApproveSaving] = useState(false)
   const [evaluationScoreSaving, setEvaluationScoreSaving] = useState(false)
   const [reEvaluationSubmitting, setReEvaluationSubmitting] = useState(false)
@@ -4743,6 +3483,10 @@ const OCREvaluation = ({
   }
   // Compact question detail toggle (shows small right-side column with dummy lines)
   const [questionCompactOpen, setQuestionCompactOpen] = useState(false)
+  // Left nav sidebar (Subjects / Workspaces) shown beside the main content below the header.
+  // Persisted (not just local state) so collapsing it here, then navigating
+  // back to the Cycle page's sidebar, keeps the same collapsed/expanded state.
+  const [evalSidebarExpanded, toggleEvalSidebarExpanded] = useEvalNavSidebarExpanded()
   // Added files dialog state
   const [showAddedFilesDialog, setShowAddedFilesDialog] = useState(false)
   const [addedFilesInfo, setAddedFilesInfo] = useState<{ files: File[]; totalSize: number } | null>(null)
@@ -4872,7 +3616,7 @@ const OCREvaluation = ({
     const { candidateForSave, processDataOverride } = params
 
     const orgcode = sessionStorage.getItem('orgCode') || sessionStorage.getItem('orgcode') || 'ICME01'
-    const custcode = 'ICME'
+    const custcode = CUST_CODE
     const usercode = sessionStorage.getItem('userCode') || sessionStorage.getItem('usercode') || 'icmeuserone'
     const registrationnumber = (candidateForSave.registrationName && candidateForSave.registrationName.trim()) || String(candidateForSave.id || '')
     const subjectcode = resolveSubjectCode() || selectedSubject || 'S1'
@@ -4985,7 +3729,7 @@ const OCREvaluation = ({
     const { candidateForSave, questionId, maxScore, obtainedScore, processDataOverride, manualMarking } = params
 
     const orgcode = sessionStorage.getItem('orgCode') || sessionStorage.getItem('orgcode') || 'ICME01'
-    const custcode = 'ICME'
+    const custcode = CUST_CODE
     const usercode = sessionStorage.getItem('userCode') || sessionStorage.getItem('usercode') || 'icmeuserone'
     const registrationnumber = (candidateForSave.registrationName && candidateForSave.registrationName.trim()) || String(candidateForSave.id || '')
     const subjectcode = resolveSubjectCode() || selectedSubject || 'S1'
@@ -5148,7 +3892,7 @@ const OCREvaluation = ({
     // and not when any phase status equals 3 (phase-3 -> download-only)
     // Regular users can delete, but superadmin cannot
     if (isSuperAdmin) {
-      toast.error('Superadmin cannot delete candidates')
+      toast.error('Super admins cannot delete candidates.')
       setShowDeleteConfirmDialog(false)
       setPendingDeleteCandidates([])
       return
@@ -5157,7 +3901,7 @@ const OCREvaluation = ({
 
 
     const orgcode = sessionStorage.getItem('orgCode') || sessionStorage.getItem('orgcode') || 'ICME01'
-    const custcode = 'ICME'
+    const custcode = CUST_CODE
     const usercode = sessionStorage.getItem('userCode') || sessionStorage.getItem('usercode') || 'icmeuer01'
     const workspaceidRaw = String(selectedWorkspace?.id || sessionStorage.getItem('workspaceid') || '')
     const workspaceid = workspaceidRaw
@@ -5176,7 +3920,7 @@ const OCREvaluation = ({
         if (res && res.data && (res.data.success || res.status === 200)) {
           const remaining = candidates.filter(c => !selectedObjs.some(s => String(s.id) === String(c.id)))
           setCandidates(remaining)
-          toast.success(`Successfully deleted`)
+          toast.success(`${selectedObjs.length} candidate${selectedObjs.length === 1 ? '' : 's'} deleted`)
 
           // The last candidates are gone, so the workspace that held them is
           // removed too rather than left behind empty.
@@ -5209,11 +3953,11 @@ const OCREvaluation = ({
           }
         } else {
           console.error('Failed to delete candidates', res?.data || res)
-          toast.error(`Failed to delete candidates`)
+          toast.error(`Unable to delete the candidates. Please try again.`)
         }
       } catch (err) {
         console.error('Failed to delete candidates', err)
-        toast.error(`Failed to delete candidates`)
+        toast.error(`Unable to delete the candidates. Please try again.`)
       }
 
       // Clear selection after delete attempt
@@ -5358,12 +4102,13 @@ const OCREvaluation = ({
     const perYearCycles = await Promise.all(yearCodes.map(async (yearCode) => {
       try {
         // OrgCode scopes the cycles to the signed-in organization; it comes from
-        // the login response the session holds.
-        const { orgcode } = getSessionCodes()
+        // the login response the session holds. CustCode is a newly-required param.
+        const { orgcode, custcode } = getSessionCodes()
         const cycleRes = await axios.get(API_ENDPOINTS.cycleData, {
           params: {
             YearCode: yearCode,
             OrgCode: (orgcode || sessionStorage.getItem('orgCode') || '').replace(/\x00/g, ''),
+            CustCode: (custcode || CUST_CODE).replace(/\x00/g, ''),
           },
         })
         const cycleData = cycleRes?.data
@@ -5455,7 +4200,7 @@ const OCREvaluation = ({
         }
       } catch (err) {
         console.error('Failed to fetch subjects', err)
-        toast.error('Failed to load subjects')
+        toast.error('Unable to load subjects. Please try again.')
       } finally {
         if (mounted) setSubjectsLoaded(true)
       }
@@ -5529,11 +4274,15 @@ const OCREvaluation = ({
     const fromMatchedValue = matched?.value ?? null
     const fromMatchedId = matched?.id ?? null
     const dynamicSubjectCode = (sessionCode || fromMatchedCode || fromMatchedValue || sessionId || fromMatchedId || selectedSubject || '').toString()
-    // When standalone mode is ON, always use 'generic' as the subject code (matches create-workspace)
-    const isStandaloneModeOn = localStorage.getItem('standalone_mode') === '1'
-    const subjectCode = isStandaloneModeOn ? 'generic' : dynamicSubjectCode
+    // The generic subject only where Evaluation is not in the workflow (matches create-workspace)
+    const subjectCode = isGenericSubjectWorkflow() ? 'generic' : dynamicSubjectCode
 
     const { orgCode, custCode, userCode } = getFinalCodes()
+    // yearCode/cycleCode are new, required params - sourced from
+    // sessionStorage (set by SubjectDashboard's Year/Cycle picker), same
+    // pattern as the subjectcode/subjectCode reads just above.
+    const yearCode = sessionStorage.getItem('yearcode') || sessionStorage.getItem('yearCode') || ''
+    const cycleCode = sessionStorage.getItem('cyclecode') || sessionStorage.getItem('cycleCode') || ''
     const payload = {
       fromdate: sessionStorage.getItem('fromdate') || defaultFrom,
       todate: sessionStorage.getItem('todate') || todate,
@@ -5541,9 +4290,11 @@ const OCREvaluation = ({
       custcode: custCode,
       usercode: userCode,
       SubjectCode: subjectCode,
+      yearCode,
+      cycleCode,
     }
 
-    const requestKey = `${payload.orgcode}|${payload.custcode}|${payload.usercode}|${payload.fromdate}|${payload.todate}|${payload.SubjectCode}`
+    const requestKey = `${payload.orgcode}|${payload.custcode}|${payload.usercode}|${payload.fromdate}|${payload.todate}|${payload.SubjectCode}|${yearCode}|${cycleCode}`
     const now = Date.now()
 
     // Both guards below return before the try/finally that clears the loading
@@ -5619,8 +4370,11 @@ const OCREvaluation = ({
             fileCount: Number(it.filecount || it.fileCount || it.files || 0),
             totalSize: Number(it.totalsize || it.totalSize || it.size || 0),
             candidateCount: Number(it.candidatecount || it.candidateCount || it.candidates || 0),
-            // 1 marks an audio workspace; the card and the additional upload follow it.
-            standardCount: Number(it.standardcount ?? it.standardCount ?? 0),
+            // Media type of the workspace (0 PDF, 1 audio, 2 video). list-workspace
+            // now sends it as mediaType; standardCount is the older name for the
+            // same flag, kept as a fallback for APIs not yet updated. The card
+            // icon, the upload rules and the video table all follow it.
+            standardCount: Number(it.mediatype ?? it.mediaType ?? it.MediaType ?? it.standardcount ?? it.standardCount ?? 0),
             totalTokenUsage: Number(it.totaltokenusage || it.totalTokenUsage || it.totaltoken || 0),
             userCode: String(it.usercode || it.userCode || it.UserCode || it.user_code || it.Usercode || it.createdby || it.createdBy || ''),
             status: statusStr,
@@ -5651,7 +4405,7 @@ const OCREvaluation = ({
       const aborted = err?.name === 'CanceledError' || err?.name === 'AbortError'
       if (!aborted) {
         console.error('Failed to fetch workspaces', err)
-        if (!silent) toast.error('Failed to load workspaces')
+        if (!silent) toast.error('Unable to load workspaces. Please try again.')
       }
       return null
     } finally {
@@ -5766,7 +4520,7 @@ const OCREvaluation = ({
   }
   // Without a subject step there is no subject to name: the crumb that would
   // carry it reads "Workspaces", which is also where clicking it goes.
-  const currentSubjectLabel = genericSubjectMode
+  const currentSubjectLabel = isGenericSubject
     ? 'Workspaces'
     : subjects.find(s => s.value === selectedSubject)?.label || selectedSubjectLabel || 'Workspaces'
   const renderBreadcrumbNav = (crumbs: BreadcrumbCrumb[], leafLabel: string) => (
@@ -5838,8 +4592,8 @@ const OCREvaluation = ({
   }[]>(defaultQuestionList)
 
   /**
-   * Standalone Mode has no subject, so the question list cannot come from the
-   * question bank. It is built from the configured Max Questions instead, and
+   * The generic subject (no Evaluation stage) has no question bank, so its
+   * question list is built from the configured Max Questions instead, and
    * falls back to ten when the configuration carries no value. Standalone always
    * runs a flexible answer script, so its own Max Questions comes first; the
    * predefined value is still read so configurations saved before that field
@@ -5852,8 +4606,12 @@ const OCREvaluation = ({
     return Number.isFinite(configured) && configured > 0 ? configured : PREDEFINED_QUESTION_COUNT
   })()
 
+  // Not tied to Standalone Mode: Config Settings turns that on for any single
+  // stage, Evaluation-only included, and Evaluation runs on its subject's real
+  // questions from question-data - replacing them here dropped their text and
+  // marks. Only the generic subject, which has no question bank, gets this list.
   useEffect(() => {
-    if (!standaloneMode) return
+    if (!isGenericSubject) return
     setQuestions(prev => {
       const alreadyBuilt = prev.length === standaloneQuestionCount
         && prev.every((question, index) => Number(question.id) === index + 1)
@@ -5868,7 +4626,7 @@ const OCREvaluation = ({
     })
     // questions.length is watched too: the subject fetch can replace the list with
     // its own fallback, and standalone must end up with the configured count.
-  }, [standaloneMode, standaloneQuestionCount, questions.length])
+  }, [isGenericSubject, standaloneQuestionCount, questions.length])
 
   // When the active evaluation question changes, collapse sub-question details by default
   React.useEffect(() => {
@@ -5917,48 +4675,24 @@ const OCREvaluation = ({
     }
   }, [evalActiveQuestionIndex, evaluationReviewCandidate?.id, manualMarkingEnabled, evaluationDataMap, questions])
 
-  // Mock evaluation data
-  const generateMockEvaluationData = (): EvaluationData => ({
-    questionTitle: "Explain the process of photosynthesis in plants and describe the role of chlorophyll in this process.",
-    maxScore: 10,
-    extractedInfo: "The student has explained that photosynthesis is a process where plants convert carbon dioxide and water into glucose and oxygen using sunlight. The answer mentions that this process takes place in the leaves and involves the green pigment called chlorophyll which captures light energy.",
-    keypoints: [
-      "Definition of photosynthesis correctly stated",
-      "Reactants (CO₂ and H₂O) and products (glucose and O₂) identified",
-      "Role of sunlight as energy source mentioned",
-      "Chlorophyll identified as the light-absorbing pigment",
-      "Location of photosynthesis in chloroplasts mentioned"
-    ],
-    evaluationScore: 7,
-    missing: [
-      "Light-dependent and light-independent reactions not explained",
-      "Chemical equation not provided",
-      "Stomata's role in gas exchange not mentioned"
-    ],
-    rational: "The student demonstrates a good foundational understanding of photosynthesis. The answer correctly identifies the basic components and process of photosynthesis. However, the response lacks depth in explaining the detailed mechanisms such as the two stages of photosynthesis (light-dependent and light-independent reactions). The role of chlorophyll is mentioned but could be elaborated further to include how it absorbs specific wavelengths of light. Overall, a competent answer that meets most basic requirements but misses some advanced concepts expected at this level."
-  })
-
   // Header token count: show selected workspace tokens when available, otherwise sum of all workspaces
   const headerTokenCount = selectedWorkspace
     ? (selectedWorkspace.totalTokenUsage || 0)
     : workspaces.reduce((sum, w) => sum + (w.totalTokenUsage || 0), 0)
 
-  // Mock answer sheet images
-  const generateMockAnswerSheets = (): AnswerSheetPage[] => {
-    return [
-      { pageNumber: 1, imageUrl: ocrAnswerSheet1 },
-      { pageNumber: 2, imageUrl: ocrAnswerSheet2 },
-      { pageNumber: 3, imageUrl: ocrAnswerSheet3 },
-    ]
-  }
-
   const questionListAbortRef = React.useRef<AbortController | null>(null)
   const questionListLastKeyRef = React.useRef<string | null>(null)
   const questionListLastAtRef = React.useRef<number>(0)
 
-  // Load question list for the current subject from ICME_OCR/question-list
+  // Load question list for the current subject from ICME_OCR/question-list.
+  // Waits on isConfigLoading too: resolveSubjectCode() reads
+  // localStorage.standalone_mode synchronously, which fetchConfig() (this
+  // mount's own get-config-info call) is what keeps current - without this
+  // gate, this effect could fire on a stale standalone_mode left over from
+  // an earlier page/session and wrongly send SubjectCode=generic for a real
+  // subject (or vice versa) while fetchConfig() is still in flight.
   useEffect(() => {
-    if (!subjectsLoaded) return
+    if (!subjectsLoaded || isConfigLoading) return
     let mounted = true
     // Debounce start: avoids React 18 StrictMode double-effect from hitting the backend twice.
     const t = window.setTimeout(() => {
@@ -6094,48 +4828,7 @@ const OCREvaluation = ({
         // ignore
       }
     }
-  }, [selectedSubject, subjectsLoaded])
-
-  // Generate mock candidates for a workspace
-  const generateMockCandidates = (count: number, folders?: UploadedFolder[]): CandidateData[] => {
-    const centres = ["Delhi Centre", "Mumbai Centre", "Bangalore Centre", "Chennai Centre", "Kolkata Centre"]
-    const addresses = [
-      "123, Connaught Place, New Delhi - 110001",
-      "456, Bandra West, Mumbai - 400050",
-      "789, MG Road, Bangalore - 560001",
-      "321, Anna Nagar, Chennai - 600040",
-      "654, Park Street, Kolkata - 700016"
-    ]
-
-    return Array.from({ length: Math.min(count, 125) }, (_, index) => {
-      const statuses = generateConsistentStatuses()
-      return {
-        id: `candidate-${index + 1}`,
-        candidateName: `Candidate ${String(index + 1).padStart(3, '0')}`,
-        registrationName: `REG${String(index + 1).padStart(6, '0')}`,
-        centreName: centres[index % centres.length],
-        centreAddress: addresses[index % addresses.length],
-        phase1: statuses.phase1,
-        phase2: statuses.phase2,
-        phase3: statuses.phase3,
-        rawSegmentationStatus: statuses.phase1 === 'approved' ? 3 : (statuses.phase1 === 'completed' ? 2 : (statuses.phase1 === 'in-progress' ? 1 : 0)),
-        rawOcrStatus: statuses.phase2 === 'approved' ? 3 : (statuses.phase2 === 'completed' ? 2 : (statuses.phase2 === 'in-progress' ? 1 : 0)),
-        rawMarkingStatus: (statuses.phase3 === 'approved' || statuses.phase3 === 'pending') ? 3 : (statuses.phase3 === 'completed' ? 2 : (statuses.phase3 === 'in-progress' ? 1 : 0)),
-        isReview: 0,
-        noqMarker: 0,
-        multiqMarker: 0,
-        segmentData: `Section A: Question 1-10\nSection B: Question 11-20\nSection C: Question 21-30\nTotal Segments: 30\nDetected Boundaries: 28/30`,
-        ocrData: `Extracted Text Preview:\n\nQ1. What is the capital of India?\nA) Mumbai B) Delhi C) Chennai D) Kolkata\n\nQ2. Which river is longest in India?\nA) Ganga B) Yamuna C) Godavari D) Brahmaputra\n\nConfidence Score: 94.5%\nCharacter Recognition Rate: 98.2%`,
-        segmentImages: generateMockSegmentImages(),
-        evaluationData: generateMockEvaluationData(),
-        evaluationMarks: statuses.hasEvaluationMarks ? Math.floor(Math.random() * 51) + 50 : undefined,
-        maxMarks: 100,
-        standardsMet: { met: Math.floor(Math.random() * 3) + 8, total: 10 },
-        category: folders && folders.length > 1 ? folders[index % folders.length]?.name : undefined,
-        quickApprove: statuses.quickApprove,
-      }
-    })
-  }
+  }, [selectedSubject, subjectsLoaded, isConfigLoading])
 
   // Load real candidate data for a workspace from ICME_OCR/candidate-process-data
   // When `silent` is true, it refreshes data without showing page loader or clearing state.
@@ -6163,8 +4856,8 @@ const OCREvaluation = ({
 
       const { orgCode, custCode, userCode } = getFinalCodes()
       const _subject_code_raw = resolveSubjectCode() || 'S1'
-      // When standalone mode is ON, always use 'generic' (matches create-workspace & list-workspace)
-      const subject_code = localStorage.getItem('standalone_mode') === '1' ? 'generic' : _subject_code_raw
+      // The generic subject only where Evaluation is not in the workflow (matches create-workspace & list-workspace)
+      const subject_code = isGenericSubjectWorkflow() ? 'generic' : _subject_code_raw
       // Prefer the selected workspace's id (when numeric), otherwise fall back to session.
       // Also sync the selected numeric workspace id into sessionStorage for downstream calls.
       const workspaceIdFromWorkspace = (() => {
@@ -6193,6 +4886,8 @@ const OCREvaluation = ({
         UserCode: userCode,
         SubjectCode: subject_code,
         WorkspaceId: workspaceId,
+        YearCode: sessionStorage.getItem('yearcode') || sessionStorage.getItem('yearCode') || '',
+        CycleCode: sessionStorage.getItem('cyclecode') || sessionStorage.getItem('cycleCode') || '',
       }
 
       const res = await axios.get(API_ENDPOINTS.candidateProcessData, {
@@ -6327,35 +5022,18 @@ const OCREvaluation = ({
               ? (rawSegmentationStatus >= 2 || rawApprovedStatus === 1)
               : false;
 
-        // Video (OCR+Evaluation, no Segmentation/Indexing): the candidate's
-        // first video file and an approximate length, read straight from this
-        // same response's ocr_extracted_text instead of a per-candidate fetch.
-        let videoFileName: string | undefined
-        let videoDurationSec: number | undefined
-        if (proc?.ocr_extracted_text && typeof proc.ocr_extracted_text === 'object') {
-          outer:
-          for (const perQuestion of Object.values(proc.ocr_extracted_text as Record<string, any>)) {
-            if (!perQuestion || typeof perQuestion !== 'object') continue
-            for (const [path, value] of Object.entries(perQuestion as Record<string, any>)) {
-              if (!isVideoFileName(path)) continue
-              videoFileName = String(path).split(/[/\\]+/).pop()
-              const segs = (value && typeof value === 'object') ? (value as any).segments : null
-              const lastEnd = Array.isArray(segs) && segs.length > 0 ? segs[segs.length - 1]?.end : null
-              if (typeof lastEnd === 'number') videoDurationSec = lastEnd
-              break outer
-            }
-          }
-        }
-
         const eligibleForQuickApprove = isFinalStageReady || hasMarker;
         const persisted = Boolean(persistedQuickApprove[id])
         const isNoq = Number(d.noqMarker ?? d.noqmarker ?? 0) === 1;
         let quickApprove = eligibleForQuickApprove ? persisted : false;
-        if (isNoq) quickApprove = true;
+        // No Question Marker: its pages have to be tagged by hand, so Quick
+        // Approve starts on - but the switch is usable, so a user's "off"
+        // (stored as false) is kept across the refresh instead of forced back on.
+        if (isNoq) quickApprove = persistedQuickApprove[id] !== false;
 
         // If a candidate becomes ineligible after refresh, clear the persisted
         // Quick Approve flag so UI doesn't flip-flop unexpectedly.
-        if (!eligibleForQuickApprove && nextPersistedQuickApprove[id] && !isNoq) {
+        if (!eligibleForQuickApprove && id in nextPersistedQuickApprove && !isNoq) {
           delete nextPersistedQuickApprove[id]
         }
 
@@ -6378,15 +5056,26 @@ const OCREvaluation = ({
           segmentData: '',
           ocrData: '',
           segmentImages: [],
-          evaluationData: generateMockEvaluationData(),
+          // Filled per question from get-process-data (type=3) once the
+          // evaluation review opens; left empty until then so the review shows
+          // "Data not found" rather than placeholder content.
+          evaluationData: undefined,
           evaluationMarks,
           maxMarks,
           standardsMet: { met: standardsMet, total: standardsTotal },
           category: (d.folderName ?? d.foldername) ? String(d.folderName ?? d.foldername).trim() || undefined : undefined,
           quickApprove,
           userCode: String(d.userCode ?? d.usercode ?? d.UserCode ?? d.Usercode ?? ''),
-          videoFileName,
-          videoDurationSec,
+          // File type / count columns. Planned candidate-process-data fields
+          // (API_Change_Requests.md #3); left undefined - shown as "—" - until
+          // the API sends them.
+          fileType: (d.fileType ?? d.filetype ?? d.file_type) != null && String(d.fileType ?? d.filetype ?? d.file_type).trim() !== ''
+            ? String(d.fileType ?? d.filetype ?? d.file_type).trim()
+            : undefined,
+          fileCount: (d.fileCount ?? d.filecount ?? d.file_count) != null && Number.isFinite(Number(d.fileCount ?? d.filecount ?? d.file_count))
+            ? Number(d.fileCount ?? d.filecount ?? d.file_count)
+            : undefined,
+          ocrConfidencePercent: ocrConfidencePercentOf(d.avgConfidenceScore ?? d.avgconfidencescore ?? d.avg_confidence_score),
         }
       })
 
@@ -6460,9 +5149,9 @@ const OCREvaluation = ({
     } catch (err) {
       console.error('Failed to load candidate process data', err)
       if (!silent) {
-        toast.error('Failed to load candidate data, showing sample data instead')
-        const fallback = generateMockCandidates(selectedWorkspace?.candidateCount || 0, selectedWorkspace?.uploadedFolders)
-        setCandidates(fallback)
+        // Only API data is ever shown: an empty table renders "No data found".
+        toast.error('Unable to load candidate data. Please try again.')
+        setCandidates([])
         setHasUploaded(true)
       }
     } finally {
@@ -6491,7 +5180,7 @@ const OCREvaluation = ({
 
       const currentCandidateCount = ws.candidateCount || 0
       if (currentCandidateCount > 0) {
-        toast.error(`Cannot delete workspace "${ws.name}" — it has candidates.`)
+        toast.error(`Workspace "${ws.name}" cannot be deleted because it contains candidates.`)
         continue
       }
       deletableIds.push(String(ws.id))
@@ -6505,10 +5194,10 @@ const OCREvaluation = ({
         const data = res && res.data ? res.data : null
 
         if (data && (data.status === 'S001' || data.responseCode === 'S001' || data.ResponseCode === 'S001' || data.status === 'success')) {
-          toast.success(data.message || data.responseMessage || data.ResponseMessage || `Workspace(s) "${deletableNames.join(', ')}" deleted successfully`)
+          toast.success(data.message || data.responseMessage || data.ResponseMessage || `${deletableNames.length === 1 ? 'Workspace' : 'Workspaces'} "${deletableNames.join(', ')}" deleted`)
           anySuccess = true
         } else {
-          const msg = data?.message || data?.responseMessage || data?.ResponseMessage || `Cannot delete workspace(s) "${deletableNames.join(', ')}".`
+          const msg = data?.message || data?.responseMessage || data?.ResponseMessage || `Unable to delete "${deletableNames.join(', ')}". Please try again.`
           toast.error(msg)
         }
       } catch (err) {
@@ -6550,66 +5239,35 @@ const OCREvaluation = ({
     if (checked) {
       next[candidateId] = true
     } else {
-      delete next[candidateId]
+      // An explicit false, not a delete: a No Question Marker candidate starts
+      // on, so "no entry" would switch it back on at the next refresh.
+      next[candidateId] = false
     }
     writeQuickApproveMap(workspaceId, next)
   }, [selectedWorkspace])
 
-  const renderQuickApproveToggle = (candidate: any) => {
-    const isNoq = Number((candidate as any).noqMarker ?? 0) === 1;
-    const incompleteStatuses = ['yet-to-segmentation', 'yet-to-ocr', 'yet-to-evaluation', 'in-progress'];
-    const hasIncomplete1 = (effectiveWorkflowStages.segmentation || effectiveWorkflowStages.indexing) && incompleteStatuses.includes(candidate.phase1 as any);
-    const hasIncomplete2 = effectiveWorkflowStages.ocr && incompleteStatuses.includes(candidate.phase2 as any);
-    const hasIncomplete3 = effectiveWorkflowStages.evaluation && incompleteStatuses.includes(candidate.phase3 as any);
-    const hasIncompletePhase = hasIncomplete1 || hasIncomplete2 || hasIncomplete3;
-    const disableForIncomplete = hasIncompletePhase && !isNoq;
-    const isRerunning = runningOcrCandidates.has(candidate.id) || runningEvalCandidates.has(candidate.id);
-    const finalDisabled = disableForIncomplete || isRerunning || isNoq;
-
-    return (
-      <TooltipProvider>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <div className="inline-block">
-              <Switch
-                checked={candidate.quickApprove || false}
-                onCheckedChange={(checked) => handleQuickApproveChange(candidate.id, checked)}
-                disabled={finalDisabled}
-                className="data-[state=checked]:bg-teal-600 disabled:opacity-50 disabled:cursor-not-allowed"
-              />
-            </div>
-          </TooltipTrigger>
-          {isNoq && (
-            <TooltipContent side="bottom" className="text-xs py-1 px-2 bg-white border border-slate-200 rounded-md shadow-sm z-50">
-              Not available: No Question Marker detected
-            </TooltipContent>
-          )}
-          {disableForIncomplete && !isRerunning && !isNoq && (
-            <TooltipContent side="bottom" className="text-xs py-1 px-2 bg-white border border-slate-200 rounded-md shadow-sm z-50">
-              Not available while phase(s) are incomplete
-            </TooltipContent>
-          )}
-          {isRerunning && (
-            <TooltipContent side="bottom" className="text-xs py-1 px-2 bg-white border border-slate-200 rounded-md shadow-sm z-50">
-              Not available during rerun
-            </TooltipContent>
-          )}
-        </Tooltip>
-      </TooltipProvider>
-    );
-  };
+  // The candidate table's evaluation status (see isEvaluationStoppedShownFor in
+  // ./ocr-evaluation/utils/candidates), measured against this page's OCR threshold.
+  const isEvaluationStoppedShown = (candidate: CandidateData) =>
+    isEvaluationStoppedShownFor(candidate, ocrConfidenceThreshold)
+  /** The evaluation status as the table shows (and filters) it - see isEvaluationStoppedShown. */
+  const evaluationDisplayStatus = (candidate: CandidateData): string =>
+    evaluationDisplayStatusFor(candidate, ocrConfidenceThreshold)
+  /** Tooltip for the Rerun / Evaluate button of a status-4 candidate. */
+  const evaluationRunTitle = (candidate: CandidateData) =>
+    evaluationRunTitleFor(candidate, ocrConfidenceThreshold)
 
   const startCandidatePolling = React.useCallback((workspace: Workspace) => {
     stopCandidatePolling()
     // set next-poll timestamp so countdown UI can reflect remaining time
     candidateNextPollAtRef.current = Date.now() + CANDIDATE_POLL_INTERVAL_MS
-    setPollCountdown(Math.ceil(CANDIDATE_POLL_INTERVAL_MS / 1000))
+    pollCountdownStoreRef.current.set(Math.ceil(CANDIDATE_POLL_INTERVAL_MS / 1000))
 
     candidatePollIntervalRef.current = window.setInterval(() => {
       void loadCandidatesForWorkspaceRef.current(workspace, { silent: true })
       // update next expected poll time after each poll
       candidateNextPollAtRef.current = Date.now() + CANDIDATE_POLL_INTERVAL_MS
-      setPollCountdown(Math.ceil(CANDIDATE_POLL_INTERVAL_MS / 1000))
+      pollCountdownStoreRef.current.set(Math.ceil(CANDIDATE_POLL_INTERVAL_MS / 1000))
     }, CANDIDATE_POLL_INTERVAL_MS)
   }, [stopCandidatePolling])
 
@@ -6618,11 +5276,11 @@ const OCREvaluation = ({
     const id = window.setInterval(() => {
       const next = candidateNextPollAtRef.current
       if (next == null) {
-        setPollCountdown(Math.ceil(CANDIDATE_POLL_INTERVAL_MS / 1000))
+        pollCountdownStoreRef.current.set(Math.ceil(CANDIDATE_POLL_INTERVAL_MS / 1000))
         return
       }
       const secs = Math.max(0, Math.ceil((next - Date.now()) / 1000))
-      setPollCountdown(secs)
+      pollCountdownStoreRef.current.set(secs)
     }, 1000)
     return () => clearInterval(id)
   }, [])
@@ -6707,7 +5365,7 @@ const OCREvaluation = ({
     []
   )
 
-  const commitOcrEdit = React.useCallback((questionKey: string, imageUrl: string, nextText: string | { text: string; segments: VideoTranscriptSegment[] }) => {
+  const commitOcrEdit = React.useCallback((questionKey: string, imageUrl: string, nextText: string | Record<string, any>) => {
     // Update display map
     setOcrExtractedTextByQuestion(prev => {
       const base = prev ? { ...prev } : {}
@@ -6728,6 +5386,38 @@ const OCREvaluation = ({
       return base
     })
   }, [ocrImageUrlToRawPathByQuestion])
+
+  /**
+   * What a Quick Approve edit stores for one answer. Audio/video WITH timed
+   * segments is re-split into timed segments; anything else - images, and
+   * audio/video whose record only has the text + confidence.words - keeps its
+   * record and gets its confidence.words rebuilt. Either way unchanged words
+   * keep their score and only new/changed words are scored 100% with
+   * edited: true. (A video without segments used to take the timed path too,
+   * which had nothing to match against and marked every word as edited.)
+   */
+  const buildEditedSegmentValue = React.useCallback((questionKey: string, segment: SegmentImage, editedText: string): Record<string, any> => {
+    const isVideo = isVideoFileName(segment.label) || isVideoFileName(segment.imageUrl)
+    const isMedia = isVideo || isAudioFileName(segment.label) || isAudioFileName(segment.imageUrl) || !!segment.recording
+    // A transcribe-upload recording ("0:02 - 0:07 text" lines): keep the whole
+    // record and its timings, changing only the words of each sentence.
+    if (segment.recording) {
+      const recordingRecord = buildEditedRecordingRecord(ocrExtractedTextByQuestion?.[questionKey]?.[segment.imageUrl], editedText)
+      if (recordingRecord) return recordingRecord
+    }
+    if (isMedia && !!segment.transcriptSegments?.length) {
+      return { text: editedText, segments: rebuildVideoSegmentsFromEditedText(editedText, segment.transcriptSegments) }
+    }
+    const current = ocrExtractedTextByQuestion?.[questionKey]?.[segment.imageUrl]
+    // No stored record yet (segments taken from the candidate itself): start
+    // from what the segment shows.
+    const original = current !== undefined
+      ? current
+      : (segment.ocrConfidenceWords?.length
+        ? { transcription: segment.ocrText, confidence: { words: segment.ocrConfidenceWords } }
+        : segment.ocrText)
+    return buildEditedOcrRecord(original, editedText)
+  }, [ocrExtractedTextByQuestion])
 
   const getQuestionKey = React.useCallback((id: number | string | undefined, indexFallback: number): string => {
     const raw = String(id ?? '').trim()
@@ -6763,7 +5453,8 @@ const OCREvaluation = ({
     return Object.entries(map).map(([imageUrl, text], idx) => {
       const fileName = String(imageUrl ?? '').split(/[/\\]+/).pop() || `Image ${idx + 1}`
       // API may return either a plain string (legacy), an image ExtractionResult
-      // ({ transcription, ... }), or a video VideoTranscriptionResult ({ text, segments }).
+      // ({ transcription, ... }), or a video VideoTranscriptionResult
+      // ({ transcription, transcription_latex, interpretation, confidence }).
       const isRichObj = text !== null && typeof text === 'object'
       const transcription = isRichObj ? String((text as any).transcription ?? (text as any).text ?? '') : String(text ?? '')
       return {
@@ -6778,19 +5469,15 @@ const OCREvaluation = ({
         ocrIssues:       isRichObj ? ((text as any).issues ?? [])         : [],
         ocrTranscriptionLatex: isRichObj ? String((text as any).transcription_latex ?? '') : '',
         ocrInterpretation:     isRichObj ? String((text as any).interpretation ?? '')      : '',
+        ocrConfidenceWords: (isRichObj && Array.isArray((text as any).confidence?.words)) ? (text as any).confidence.words : undefined,
         transcriptSegments: (isRichObj && Array.isArray((text as any).segments)) ? (text as any).segments : undefined,
+        // Saved by transcribe-upload: ocr_extracted_text[qid][savedKey] holds the
+        // whole response, shown with the same view the upload panel uses.
+        recording: (isRichObj && isTranscribeUploadResult(text)) ? normalizeTranscribeResult(text) : undefined,
+        transcriptStats: isRichObj ? transcriptStatsOf(text) : undefined,
       }
     })
   }, [ocrExtractedTextByQuestion])
-
-  // Mock segment images (handwritten answer segments)
-  const generateMockSegmentImages = (): SegmentImage[] => {
-    return [
-      { id: 1, imageUrl: ocrAnswerSheet1, label: "Section A - Q1-10", ocrText: "Q1. The photosynthesis process occurs in the chloroplast of plant cells. During this process, light energy is converted into chemical energy stored in glucose molecules.\n\nQ2. The answer discusses cellular respiration and its role in ATP production through the electron transport chain." },
-      { id: 2, imageUrl: ocrAnswerSheet2, label: "Section B - Q11-20", ocrText: "Q11. The mitochondria is known as the powerhouse of the cell because it produces ATP through oxidative phosphorylation.\n\nQ12. DNA replication is a semi-conservative process where each new double helix contains one original strand and one new strand." },
-      { id: 3, imageUrl: ocrAnswerSheet3, label: "Section C - Q21-30", ocrText: "Q21. Evolution is driven by natural selection, where organisms with favorable traits are more likely to survive and reproduce.\n\nQ22. The nervous system coordinates body functions through electrical impulses transmitted along neurons." },
-    ]
-  }
 
   const handleFolderUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files
@@ -6801,7 +5488,7 @@ const OCREvaluation = ({
     const pdfFiles = fileArray.filter(f => f.name.toLowerCase().endsWith('.pdf') || (workflowStages.ocr && /\.(png|jpe?g)$/i.test(f.name)))
 
     if (pdfFiles.length === 0) {
-      toast.error(workflowStages.ocr ? 'No PDF or Image found in uploaded folder' : 'No PDF found in uploaded folder')
+      toast.error(workflowStages.ocr ? 'No PDF or image files found in the uploaded folder.' : 'No PDF files found in the uploaded folder.')
       return
     }
 
@@ -6825,79 +5512,20 @@ const OCREvaluation = ({
       const firstFilePath = files[0].webkitRelativePath
       const extractedFolderName = firstFilePath ? firstFilePath.split('/')[0] : files[0].name.replace(/\.[^/.]+$/, "")
 
-      const candidateNames = new Set<string>()
-      Array.from(files).forEach(file => {
-        const fileName = file.name.replace(/\.[^/.]+$/, "")
-        const namePart = fileName.split('_')[0] || fileName
-        if (namePart) candidateNames.add(namePart)
-      })
-
-      const centres = ["Delhi Centre", "Mumbai Centre", "Bangalore Centre", "Chennai Centre", "Kolkata Centre"]
-      const addresses = [
-        "123, Connaught Place, New Delhi - 110001",
-        "456, Bandra West, Mumbai - 400050",
-        "789, MG Road, Bangalore - 560001",
-        "321, Anna Nagar, Chennai - 600040",
-        "654, Park Street, Kolkata - 700016"
-      ]
-
-      const mockCandidates: CandidateData[] = candidateNames.size > 0
-        ? Array.from(candidateNames).slice(0, 125).map((name, index) => {
-          const statuses = generateConsistentStatuses()
-          return {
-            id: `candidate-${index + 1}`,
-            candidateName: name,
-            registrationName: `REG${String(index + 1).padStart(6, '0')}`,
-            centreName: centres[index % centres.length],
-            centreAddress: addresses[index % addresses.length],
-            phase1: statuses.phase1,
-            phase2: statuses.phase2,
-            phase3: statuses.phase3,
-            segmentData: `Section A: Question 1-10\nSection B: Question 11-20\nSection C: Question 21-30\nTotal Segments: 30\nDetected Boundaries: 28/30`,
-            ocrData: `Extracted Text Preview:\n\nQ1. What is the capital of India?\nA) Mumbai B) Delhi C) Chennai D) Kolkata\n\nQ2. Which river is longest in India?\nA) Ganga B) Yamuna C) Godavari D) Brahmaputra\n\nConfidence Score: 94.5%\nCharacter Recognition Rate: 98.2%`,
-            segmentImages: generateMockSegmentImages(),
-            evaluationData: generateMockEvaluationData(),
-            evaluationMarks: statuses.hasEvaluationMarks ? Math.floor(Math.random() * 51) + 50 : undefined,
-            maxMarks: 100,
-            standardsMet: { met: Math.floor(Math.random() * 3) + 8, total: 10 },
-            quickApprove: statuses.quickApprove,
-          }
-        })
-        : Array.from({ length: Math.min(files.length, 125) }, (_, index) => {
-          const statuses = generateConsistentStatuses()
-          return {
-            id: `candidate-${index + 1}`,
-            candidateName: `Candidate ${String(index + 1).padStart(3, '0')}`,
-            registrationName: `REG${String(index + 1).padStart(6, '0')}`,
-            centreName: centres[index % centres.length],
-            centreAddress: addresses[index % addresses.length],
-            phase1: statuses.phase1,
-            phase2: statuses.phase2,
-            phase3: statuses.phase3,
-            segmentData: `Section A: Question 1-10\nSection B: Question 11-20\nSection C: Question 21-30\nTotal Segments: 30\nDetected Boundaries: 28/30`,
-            ocrData: `Extracted Text Preview:\n\nQ1. What is the capital of India?\nA) Mumbai B) Delhi C) Chennai D) Kolkata\n\nQ2. Which river is longest in India?\nA) Ganga B) Yamuna C) Godavari D) Brahmaputra\n\nConfidence Score: 94.5%\nCharacter Recognition Rate: 98.2%`,
-            segmentImages: generateMockSegmentImages(),
-            evaluationData: generateMockEvaluationData(),
-            evaluationMarks: statuses.hasEvaluationMarks ? Math.floor(Math.random() * 51) + 50 : undefined,
-            maxMarks: 100,
-            standardsMet: { met: Math.floor(Math.random() * 3) + 8, total: 10 },
-            quickApprove: statuses.quickApprove,
-          }
-        })
-
       // Store pending data and show confirmation dialog
       const pdfFiles = Array.from(files).filter(f => f.name.toLowerCase().endsWith('.pdf') || (workflowStages.ocr && /\.(png|jpe?g)$/i.test(f.name)))
       if (pdfFiles.length === 0) {
         setIsFolderUploading(false)
-        toast.error(workflowStages.ocr ? 'No PDF or Image found in uploaded folder' : 'No PDF found in uploaded folder')
+        toast.error(workflowStages.ocr ? 'No PDF or image files found in the uploaded folder.' : 'No PDF files found in the uploaded folder.')
         return
       }
 
+      // Candidates come only from candidate-process-data, never from the picked files.
       setPendingUploadData({
         folderName: extractedFolderName,
         fileCount: pdfFiles.length,
         totalSize: totalSize,
-        candidates: mockCandidates
+        candidates: []
       })
       // Keep a reference to the actual PDF File objects so user can open/send individual PDFs
       setUploadedFolderFiles(pdfFiles)
@@ -6938,50 +5566,13 @@ const OCREvaluation = ({
     setTimeout(() => {
       const extractedFolderName = files[0].name.replace(/\.[^/.]+$/, "")
 
-      const candidateNames = new Set<string>()
-      Array.from(files).forEach(file => {
-        const fileName = file.name.replace(/\.[^/.]+$/, "")
-        const namePart = fileName.split('_')[0] || fileName
-        if (namePart) candidateNames.add(namePart)
-      })
-
-      const centres = ["Delhi Centre", "Mumbai Centre", "Bangalore Centre", "Chennai Centre", "Kolkata Centre"]
-      const addresses = [
-        "123, Connaught Place, New Delhi - 110001",
-        "456, Bandra West, Mumbai - 400050",
-        "789, MG Road, Bangalore - 560001",
-        "321, Anna Nagar, Chennai - 600040",
-        "654, Park Street, Kolkata - 700016"
-      ]
-
-      const mockCandidates: CandidateData[] = Array.from({ length: Math.min(50, 125) }, (_, index) => {
-        const statuses = generateConsistentStatuses()
-        return {
-          id: `candidate-${index + 1}`,
-          candidateName: `Candidate ${String(index + 1).padStart(3, '0')}`,
-          registrationName: `REG${String(index + 1).padStart(6, '0')}`,
-          centreName: centres[index % centres.length],
-          centreAddress: addresses[index % addresses.length],
-          phase1: statuses.phase1,
-          phase2: statuses.phase2,
-          phase3: statuses.phase3,
-          segmentData: `Section A: Question 1-10\nSection B: Question 11-20\nSection C: Question 21-30\nTotal Segments: 30\nDetected Boundaries: 28/30`,
-          ocrData: `Extracted Text Preview:\n\nQ1. What is the capital of India?\nA) Mumbai B) Delhi C) Chennai D) Kolkata\n\nQ2. Which river is longest in India?\nA) Ganga B) Yamuna C) Godavari D) Brahmaputra\n\nConfidence Score: 94.5%\nCharacter Recognition Rate: 98.2%`,
-          segmentImages: generateMockSegmentImages(),
-          evaluationData: generateMockEvaluationData(),
-          evaluationMarks: statuses.hasEvaluationMarks ? Math.floor(Math.random() * 51) + 50 : undefined,
-          maxMarks: 100,
-          standardsMet: { met: Math.floor(Math.random() * 3) + 8, total: 10 },
-          quickApprove: statuses.quickApprove,
-        }
-      })
-
-      // Store pending data and show confirmation dialog
+      // Store pending data and show confirmation dialog. Candidates come only
+      // from candidate-process-data, never from the picked files.
       setPendingUploadData({
         folderName: extractedFolderName,
         fileCount: files.length,
         totalSize: totalSize,
-        candidates: mockCandidates
+        candidates: []
       })
         // Try to extract PDFs from ZIP(s) so user can open folder and send individual PDFs
         ; (async () => {
@@ -6991,7 +5582,7 @@ const OCREvaluation = ({
             const extractedFiles: File[] = []
             for (const zf of zipFiles) {
               try {
-                const zip = await JSZip.loadAsync(zf)
+                const zip = await (await loadJSZip()).loadAsync(zf)
                 const entries: string[] = []
                 zip.forEach((relativePath, zipEntry) => {
                   if (zipEntry.dir) return
@@ -7023,7 +5614,7 @@ const OCREvaluation = ({
             if (hadExtracted) {
               setShowUploadConfirm(true)
             } else {
-              toast.error(workflowStages.ocr ? 'No valid PDF/Image found inside uploaded ZIP/folder' : 'No PDF found inside uploaded ZIP/folder')
+              toast.error(workflowStages.ocr ? 'No valid PDF or image files found in the uploaded ZIP file or folder.' : 'No PDF files found in the uploaded ZIP file or folder.')
             }
           }
         })()
@@ -7056,43 +5647,13 @@ const OCREvaluation = ({
     setTimeout(() => {
       const extractedFolderName = `PDFs_${files.length}_files`
 
-      const centres = ["Delhi Centre", "Mumbai Centre", "Bangalore Centre", "Chennai Centre", "Kolkata Centre"]
-      const addresses = [
-        "123, Connaught Place, New Delhi - 110001",
-        "456, Bandra West, Mumbai - 400050",
-        "789, MG Road, Bangalore - 560001",
-        "321, Anna Nagar, Chennai - 600040",
-        "654, Park Street, Kolkata - 700016"
-      ]
-
-      const mockCandidates: CandidateData[] = Array.from({ length: Math.min(files.length, 125) }, (_, index) => {
-        const statuses = generateConsistentStatuses()
-        return {
-          id: `candidate-${index + 1}`,
-          candidateName: `PDF Candidate ${String(index + 1).padStart(3, '0')}`,
-          registrationName: `REG${String(index + 1).padStart(6, '0')}`,
-          centreName: centres[index % centres.length],
-          centreAddress: addresses[index % addresses.length],
-          phase1: statuses.phase1,
-          phase2: statuses.phase2,
-          phase3: statuses.phase3,
-          segmentData: `Section A: Question 1-10\nSection B: Question 11-20\nSection C: Question 21-30\nTotal Segments: 30\nDetected Boundaries: 28/30`,
-          ocrData: `Extracted Text Preview:\n\nQ1. What is the capital of India?\nA) Mumbai B) Delhi C) Chennai D) Kolkata\n\nQ2. Which river is longest in India?\nA) Ganga B) Yamuna C) Godavari D) Brahmaputra\n\nConfidence Score: 94.5%\nCharacter Recognition Rate: 98.2%`,
-          segmentImages: generateMockSegmentImages(),
-          evaluationData: generateMockEvaluationData(),
-          evaluationMarks: statuses.hasEvaluationMarks ? Math.floor(Math.random() * 51) + 50 : undefined,
-          maxMarks: 100,
-          standardsMet: { met: Math.floor(Math.random() * 3) + 8, total: 10 },
-          quickApprove: statuses.quickApprove,
-        }
-      })
-
-      // Store pending data and show confirmation dialog
+      // Store pending data and show confirmation dialog. Candidates come only
+      // from candidate-process-data, never from the picked files.
       setPendingUploadData({
         folderName: extractedFolderName,
         fileCount: files.length,
         totalSize: totalSize,
-        candidates: mockCandidates
+        candidates: []
       })
       setIsPdfUploading(false)
       setShowUploadConfirm(true)
@@ -7101,7 +5662,7 @@ const OCREvaluation = ({
 
   const handleCreateWorkspaceUploadConfirm = () => {
     if (pendingCreateWorkspaceFiles.length === 0) {
-      toast.error('No files selected')
+      toast.error('Select at least one file.')
       return
     }
 
@@ -7171,7 +5732,7 @@ const OCREvaluation = ({
       setHasUploaded(true)
       setPendingUploadData(null)
       setShowUploadConfirm(false)
-      toast.success("Upload confirmed successfully!")
+      toast.success("Upload confirmed")
     }
   }
 
@@ -7185,7 +5746,7 @@ const OCREvaluation = ({
   const uploadAddedFiles = async (customFiles?: File[]) => {
     const filesToUpload = customFiles || (addedFilesInfo ? addedFilesInfo.files : []);
     if (!filesToUpload || filesToUpload.length === 0) {
-      toast.error('No files to upload')
+      toast.error('There are no files to upload.')
       return
     }
     // Use a local uploading flag so we don't show the global page-level loader
@@ -7193,7 +5754,7 @@ const OCREvaluation = ({
     setIsUploading(true)
     try {
       const orgCode = sessionStorage.getItem('orgCode') || ''
-      const custCode = 'ICME'
+      const custCode = CUST_CODE
       const userCode = sessionStorage.getItem('userCode') || ''
       const subjectName = (subjects.find(s => s.value === selectedSubject)?.label) || selectedSubject || 'english'
       // For additional uploads, always use the currently selected workspace name
@@ -7242,7 +5803,6 @@ const OCREvaluation = ({
           fdFile.append('usercode', userCode);
           fdFile.append('subject_code', subjectCode);
           fdFile.append('subject_name', subjectName);
-          fdFile.append('number_of_questions', '0');
           fdFile.append('workspace_name', workspaceNameParam);
           fdFile.append('folder_name', batch[0].folder);
           fdFile.append('workspace_id', workspaceIdRaw);
@@ -7265,9 +5825,9 @@ const OCREvaluation = ({
             const status = (e as any)?.response?.status;
             const errMsg = (e as any)?.message || '';
             if (status === 400 || status === 404 || status === 413 || errMsg.includes('413') || errMsg.includes('Network Error')) {
-              setUploadErrorPopup({ isOpen: true, message: 'Please upload correct data' });
+              setUploadErrorPopup({ isOpen: true, message: 'The upload could not be processed. Check that the files are valid and try again.' });
             } else {
-              setUploadErrorPopup({ isOpen: true, message: 'Failed to upload batch. Please try again.' });
+              setUploadErrorPopup({ isOpen: true, message: 'Unable to upload this batch of files. Please try again.' });
             }
             hasError = true;
             break;
@@ -7295,7 +5855,7 @@ const OCREvaluation = ({
             setUploadApiResponseCooldown(true);
             setTimeout(() => setUploadApiResponseCooldown(false), 30000);
             if (allPdfItems.length > BATCH_SIZE) {
-              toast.success(`First ${batch.length} files uploaded, continuing in background...`);
+              toast.success(`First ${batch.length} files uploaded. Uploading the rest in the background...`);
             }
           } else {
             // Subsequent batches
@@ -7312,9 +5872,9 @@ const OCREvaluation = ({
           setIsAdditionalUploadMode(false);
         } else if (!uploadCancelledRef.current) {
           if (allPdfItems.length <= 10) {
-            toast.success('Files uploaded successfully');
+            toast.success('Files uploaded');
           } else {
-            toast.success('All additional files uploaded successfully');
+            toast.success('All additional files uploaded');
           }
         }
       };
@@ -7323,7 +5883,7 @@ const OCREvaluation = ({
 
     } catch (err) {
       console.error('Failed to upload added files', err)
-      toast.error('Failed to upload files. Please try again.')
+      toast.error('Unable to upload the files. Please try again.')
       setIsAdditionalUploadMode(false)
       setIsUploadingAddedFiles(false)
       setIsUploading(false)
@@ -7336,18 +5896,18 @@ const OCREvaluation = ({
       setSelectedFolderName(name || selectedFolderName || folderName || 'UploadedFolder')
       setShowFolderFilesDialog(true)
     } else {
-      toast.info('No uploaded folder files available to open')
+      toast.info('There are no uploaded folder files to open.')
     }
   }
 
   // Send all files in the opened folder sequentially (one request at a time)
   const sendAllFromFolder = async () => {
     if (!uploadedFolderFiles || uploadedFolderFiles.length === 0) {
-      toast.info('No files to send')
+      toast.info('There are no files to send.')
       return
     }
     if (isSendingAll) {
-      toast.info('Already sending files')
+      toast.info('Files are already being sent.')
       return
     }
     setIsSendingAll(true)
@@ -7374,11 +5934,11 @@ const OCREvaluation = ({
   // Send selected files from the opened folder sequentially
   const sendSelectedFromFolder = async () => {
     if (selectedFolderFiles.size === 0) {
-      toast.info('No files selected to send')
+      toast.info('Select at least one file to send.')
       return
     }
     if (isSendingAll) {
-      toast.info('Already sending files')
+      toast.info('Files are already being sent.')
       return
     }
     setIsSendingAll(true)
@@ -7402,17 +5962,17 @@ const OCREvaluation = ({
   // Send a single PDF from an uploaded folder to the server (uses the same endpoint)
   const sendSinglePdf = async (file: File) => {
     if (!file) {
-      toast.error('No file selected')
+      toast.error('Select a file to send.')
       return
     }
     if (currentSendingFile) {
-      toast.info(`Waiting for ${currentSendingFile} to finish`)
+      toast.info(`Please wait for ${currentSendingFile} to finish uploading.`)
       return
     }
     setIsUploadingAddedFiles(true)
     try {
       const orgCode = sessionStorage.getItem('orgCode') || ''
-      const custCode = 'ICME'
+      const custCode = CUST_CODE
       const userCode = sessionStorage.getItem('userCode') || ''
       const subjectName = (subjects.find(s => s.value === selectedSubject)?.label) || selectedSubject || 'english'
       const batchFile = (selectedWorkspace?.id ?? selectedWorkspace?.name) || selectedFolderName || folderName || `Folder_${Date.now()}`
@@ -7478,7 +6038,7 @@ const OCREvaluation = ({
         // non-200 -> treat as failure but show server response if available
         console.warn('sendSinglePdf non-200 response', res)
         setUploadLog(prev => prev.map(p => p.name === file.name ? { ...p, status: 'failed' } : p))
-        toast.error(`Upload returned status ${res?.status || 'unknown'}`)
+        toast.error(`Upload failed (error ${res?.status || 'unknown'}). Please try again.`)
       }
 
       setUploadCompletedFiles(prev => prev + 1)
@@ -7496,52 +6056,16 @@ const OCREvaluation = ({
         setWorkspaces(prev => prev.map(w => w.id === selectedWorkspace.id ? { ...w, fileCount: w.fileCount + 1, totalSize: w.totalSize + file.size } : w))
       }
 
-      toast.success(`${file.name} uploaded successfully`)
+      toast.success(`${file.name} uploaded`)
     } catch (err) {
       console.error('Failed to upload single PDF', err)
       // mark failed or cancelled
       setUploadLog(prev => prev.map(p => p.name === file.name ? { ...p, status: (err && (err as any).name === 'CanceledError') ? 'cancelled' : 'failed' } : p))
-      toast.error(`Failed to upload ${file.name}`)
+      toast.error(`Unable to upload ${file.name}. Please try again.`)
     } finally {
       setIsUploadingAddedFiles(false)
       setCurrentSendingFile(null)
     }
-  }
-
-  // Generate consistent phase statuses - phases must progress sequentially
-  const generateConsistentStatuses = (): { phase1: PhaseStatus; phase2: PhaseStatus; phase3: PhaseStatus; hasEvaluationMarks: boolean; quickApprove: boolean } => {
-    const random = Math.random()
-
-    // 15% - All phases not started
-    if (random < 0.15) {
-      return { phase1: "yet-to-segmentation", phase2: "yet-to-ocr", phase3: "yet-to-evaluation", hasEvaluationMarks: false, quickApprove: false }
-    }
-    // 15% - Phase 1 in progress
-    if (random < 0.30) {
-      return { phase1: "in-progress", phase2: "yet-to-ocr", phase3: "yet-to-evaluation", hasEvaluationMarks: false, quickApprove: false }
-    }
-    // 15% - Phase 1 completed, Phase 2 not started
-    if (random < 0.45) {
-      return { phase1: "completed", phase2: "yet-to-ocr", phase3: "yet-to-evaluation", hasEvaluationMarks: false, quickApprove: false }
-    }
-    // 10% - Phase 1 completed, Phase 2 in progress
-    if (random < 0.55) {
-      return { phase1: "completed", phase2: "in-progress", phase3: "yet-to-evaluation", hasEvaluationMarks: false, quickApprove: false }
-    }
-    // 15% - Phase 1 & 2 completed, Phase 3 not started
-    if (random < 0.70) {
-      return { phase1: "completed", phase2: "completed", phase3: "yet-to-evaluation", hasEvaluationMarks: false, quickApprove: false }
-    }
-    // 10% - Phase 1 & 2 completed, Phase 3 in progress
-    if (random < 0.80) {
-      return { phase1: "completed", phase2: "completed", phase3: "in-progress", hasEvaluationMarks: false, quickApprove: false }
-    }
-    // 10% - All phases completed with evaluation marks
-    if (random < 0.90) {
-      return { phase1: "completed", phase2: "completed", phase3: "completed", hasEvaluationMarks: true, quickApprove: false }
-    }
-    // 10% - All phases approved with evaluation marks - auto-enable quickApprove
-    return { phase1: "approved", phase2: "approved", phase3: "approved", hasEvaluationMarks: true, quickApprove: true }
   }
 
   // Helper to check if Quick Approve can be enabled.
@@ -7599,20 +6123,45 @@ const OCREvaluation = ({
   }
 
   const handleOpenOcrReview = async (candidate: CandidateData) => {
-    const isStandaloneMode = localStorage.getItem('standalone_mode') === '1';
-    const isStandaloneOcrOnly = isStandaloneMode && effectiveWorkflowStages.ocr && !effectiveWorkflowStages.segmentation && !effectiveWorkflowStages.indexing && !effectiveWorkflowStages.evaluation;
+    // Not gated on the standalone_mode flag - it's auto-derived from this
+    // exact "OCR is the only selected stage" condition in SuperAdminDashboard,
+    // so requiring it here too was redundant and could false-negative on a
+    // stale flag (e.g. right after mount, before this page's own
+    // get-config-info call catches up).
+    const isStandaloneOcrOnly = effectiveWorkflowStages.ocr && !effectiveWorkflowStages.segmentation && !effectiveWorkflowStages.indexing && !effectiveWorkflowStages.evaluation;
 
     const registernumber = (candidate.registrationName && candidate.registrationName.trim()) || String(candidate.id || '')
     
     if (isStandaloneOcrOnly) {
+      // Reuses the exact same "OCR Preview" dialog (ocrReviewCandidate) that
+      // every other combination opens, instead of the separate
+      // StandaloneOCREvaluation popup - same sidebar, same Answer Sheet
+      // Segment + OCR transcription/Raw LaTeX/Interpretation tabs layout.
+      // OCR-only has no real subject, so there is no question-data list to
+      // drive the sidebar - one synthetic "question" is built per backend
+      // ocr_extracted_text group instead, each page-group becoming one
+      // sidebar entry exactly like a real question would.
       setPhase1Loading(true);
+      setPhase1IndexingRecord(null);
+      setAnswerSheets([]);
+      setOcrExtractedTextByQuestion(null);
+      setOcrExtractedTextByQuestionRaw(null);
+      setOcrOriginalExtractedTextByQuestionRaw(null);
+      setOcrImageUrlToRawPathByQuestion(null);
+      setStandardsEvaluation(null);
+      setStandardsSummary(null);
+      setEditedSegmentData("");
+      setEditedOcrData("");
+      setPhase2VisitedQuestions(new Set([0]));
+      setOcrActiveQuestionIndex(0);
+      resetOcrSegmentEditingState();
       try {
         const orgcode = sessionStorage.getItem('orgCode') || '';
-        const custcode = 'ICME';
+        const custcode = CUST_CODE;
         const usercode = sessionStorage.getItem('userCode') || '';
         const _subjectcodeRaw = resolveSubjectCode();
-        // When standalone mode is ON, always use 'generic'
-        const subjectcode = localStorage.getItem('standalone_mode') === '1' ? 'generic' : _subjectcodeRaw;
+        // The generic subject only where Evaluation is not in the workflow
+        const subjectcode = isGenericSubjectWorkflow() ? 'generic' : _subjectcodeRaw;
         const workspaceid = sessionStorage.getItem('workspaceid') || '';
 
         const payload = { orgcode, custcode, usercode, type: 2, registernumber, subjectcode, workspaceid, adstatus: 0 };
@@ -7620,55 +6169,89 @@ const OCREvaluation = ({
         const data = res && res.data ? res.data : null;
         const envelope = (data && Array.isArray((data as any).data) && (data as any).data.length > 0) ? (data as any).data[0] : null;
         const proc = (envelope && (envelope.processData ?? envelope.processdata));
-        
+
         if (!proc) throw new Error('Missing process data');
-        
+
         const ocrExtractedText = proc.ocr_extracted_text || {};
-        
-        const mappedSegments: any[] = [];
-        let idCounter = 1;
 
+        // Re-keyed sequentially (1, 2, 3…) rather than kept as the backend's
+        // own group keys - getQuestionKey() matches a question's `id` against
+        // ocrExtractedTextByQuestion by the first run of digits it finds, so
+        // a non-numeric backend key (e.g. "generic") would never match. Using
+        // our own numeric keys for both the synthetic questions and this map
+        // guarantees they always line up.
+        const normalizedDisplay: OcrExtractedTextByQuestion = {};
+        const normalizedRaw: OcrExtractedTextByQuestion = {};
+        const urlToRaw: Record<string, Record<string, string>> = {};
+        const syntheticQuestions: typeof questions = [];
+        let groupIndex = 0;
+
+        // OCR-only has no Evaluation stage, so the non-page keys (subparts, ...)
+        // are left out and not kept for saving.
+        ocrQuestionMetaRef.current = null;
         Object.values(ocrExtractedText).forEach((q: any) => {
-          if (q && typeof q === 'object') {
-            Object.entries(q).forEach(([fullPath, text]) => {
-              const fileName = fullPath.split(/[/\\]/).pop() || fullPath;
-              const imageUrl = buildRepoImageUrl(fullPath);
+          if (!q || typeof q !== 'object') return;
+          const entries = Object.entries(ocrQuestionPages(q));
+          if (entries.length === 0) return;
+          groupIndex += 1;
+          const groupKey = String(groupIndex);
+          normalizedDisplay[groupKey] = {};
+          normalizedRaw[groupKey] = {};
+          urlToRaw[groupKey] = {};
 
-              // API may return either a plain string (legacy) or a rich object
-              // { transcription, blocks, figure_counts, tokens, subject, issues }
-              const isRichObj = text !== null && typeof text === 'object';
-              const transcription = isRichObj
-                ? String((text as any).transcription ?? '')
-                : String(text ?? '');
+          entries.forEach(([fullPath, text]) => {
+            const rawPath = String(fullPath || '');
+            const url = toDisplayableImageUrl(rawPath);
+            // API may return either a plain string (legacy) or a rich object
+            // { transcription, blocks, figure_counts, tokens, subject, issues,
+            //   transcription_latex, interpretation } - preserved as-is so
+            // mapOcrExtractedToSegments (shared with every other combination)
+            // extracts every field unchanged.
+            const value: any = (text !== null && typeof text === 'object') ? text : String(text ?? '');
+            normalizedDisplay[groupKey][url] = value;
+            normalizedRaw[groupKey][rawPath] = value;
+            urlToRaw[groupKey][url] = rawPath;
+          });
 
-              mappedSegments.push({
-                id: idCounter++,
-                imageUrl,
-                label: fileName,
-                ocrText: transcription,
-                // Rich metadata fields (present when API returns object format)
-                ocrBlocks:       isRichObj ? ((text as any).blocks ?? [])          : [],
-                ocrFigureCounts: isRichObj ? ((text as any).figure_counts ?? {})   : {},
-                ocrTokens:       isRichObj ? ((text as any).tokens ?? {})           : {},
-                ocrSubject:      isRichObj ? String((text as any).subject ?? '')    : '',
-                ocrIssues:       isRichObj ? ((text as any).issues ?? [])           : [],
-                ocrTranscriptionLatex: isRichObj ? String((text as any).transcription_latex ?? '') : '',
-                ocrInterpretation:     isRichObj ? String((text as any).interpretation ?? '')      : '',
-                // A saved record from the API - even one whose transcription came back
-                // blank - is still "extracted", not "awaiting extraction". Without this
-                // flag a blank transcription made the panel show the pre-extraction
-                // placeholder instead of the page's actual (empty) saved result.
-                ocrHasData: isRichObj,
-                // Audio recordings are played instead of shown as a page image.
-                isAudio: /\.(mp3|wav)$/i.test(fullPath),
-              });
-            });
-          }
+          syntheticQuestions.push({
+            id: groupKey,
+            text: `Page Group ${groupIndex}`,
+            maxScore: 0,
+            pages: entries.length,
+            parts: [],
+          });
         });
 
-        setStandaloneOcrPopupData(mappedSegments.length > 0 ? mappedSegments : []);
+        if (syntheticQuestions.length === 0) {
+          toast.error('No OCR data is available for this candidate.');
+          return;
+        }
+
+        setQuestions(syntheticQuestions);
+        setOcrExtractedTextByQuestion(normalizedDisplay);
+        setOcrExtractedTextByQuestionRaw(normalizedRaw);
+        try {
+          setOcrOriginalExtractedTextByQuestionRaw(JSON.parse(JSON.stringify(normalizedRaw)));
+        } catch {
+          setOcrOriginalExtractedTextByQuestionRaw(normalizedRaw);
+        }
+        setOcrImageUrlToRawPathByQuestion(urlToRaw);
+
+        // Same OCR save metadata every other combination captures, so Approve/
+        // Save can persist edits back the same way.
+        const meta: OcrSaveMeta = {
+          candidateid: (envelope?.candidateId ?? envelope?.candidateid) != null ? Number(envelope?.candidateId ?? envelope?.candidateid) : undefined,
+          workspaceid: envelope && envelope.workspaceid != null ? Number(envelope.workspaceid) : undefined,
+          remainingcount: (envelope?.remainingCount ?? envelope?.remainingcount) != null ? Number(envelope?.remainingCount ?? envelope?.remainingcount) : undefined,
+          totalcandidatecount: (envelope?.totalCandidateCount ?? envelope?.totalcandidatecount) != null ? Number(envelope?.totalCandidateCount ?? envelope?.totalcandidatecount) : undefined,
+          scriptpath: (envelope?.scriptPath ?? envelope?.scriptpath) != null ? String(envelope?.scriptPath ?? envelope?.scriptpath) : undefined,
+        };
+        setOcrSaveMeta(meta);
+
+        setOcrReviewCandidate(candidate);
+        setIsEditing(false);
       } catch (e: any) {
-        toast.error(e?.response?.data?.message || e?.message || 'Failed to fetch process data for standalone OCR');
+        toast.error(e?.response?.data?.message || e?.message || 'Unable to load OCR data for this candidate. Please try again.');
       } finally {
         setPhase1Loading(false);
       }
@@ -7736,7 +6319,7 @@ const OCREvaluation = ({
   const handleRunOcr = React.useCallback(async (candidate: CandidateData) => {
     const regNumber = (candidate.registrationName && candidate.registrationName.trim()) || String(candidate.id || '')
     if (!regNumber) {
-      toast.error('Cannot run OCR: registration number is missing')
+      toast.error('Unable to run OCR: the candidate number is missing.')
       return
     }
 
@@ -7746,7 +6329,7 @@ const OCREvaluation = ({
 
     try {
       const orgcode = sessionStorage.getItem('orgCode') || 'ICME01'
-      const custcode = sessionStorage.getItem('custCode') || sessionStorage.getItem('custcode') || 'ICME'
+      const custcode = sessionStorage.getItem('custCode') || sessionStorage.getItem('custcode') || CUST_CODE
       const usercode = sessionStorage.getItem('userCode') || sessionStorage.getItem('username') || ''
       const subjectcode = resolveSubjectCode() || ''
       const workspaceidRaw = String(selectedWorkspace?.id || sessionStorage.getItem('workspaceid') || sessionStorage.getItem('workspacesid') || '0')
@@ -7770,7 +6353,7 @@ const OCREvaluation = ({
         regnumber: regNumber,
       })
 
-      toast.success(`OCR triggered for ${regNumber}`)
+      toast.success(`OCR started for ${regNumber}`)
 
       // Refresh the candidate list silently to reflect new status
       if (selectedWorkspace) {
@@ -7778,7 +6361,7 @@ const OCREvaluation = ({
       }
     } catch (err) {
       console.error('Failed to run OCR', err)
-      toast.error(`Failed to trigger OCR for ${regNumber}. Please try again.`)
+      toast.error(`Unable to start OCR for ${regNumber}. Please try again.`)
     } finally {
       setPageLoading(false)
       setRunningOcrCandidates(prev => { const next = new Set(prev); next.delete(candidate.id); return next })
@@ -7790,7 +6373,7 @@ const OCREvaluation = ({
   const handleRunEvaluation = React.useCallback(async (candidate: CandidateData) => {
     const registrationnumber = (candidate.registrationName && candidate.registrationName.trim()) || String(candidate.id || '')
     if (!registrationnumber) {
-      toast.error('Cannot run evaluation: registration number is missing')
+      toast.error('Unable to run the evaluation: the candidate number is missing.')
       return
     }
 
@@ -7798,11 +6381,11 @@ const OCREvaluation = ({
 
     try {
       const orgcode = sessionStorage.getItem('orgCode') || 'ICME01'
-      const custcode = 'ICME'
+      const custcode = CUST_CODE
       const usercode = sessionStorage.getItem('userCode') || sessionStorage.getItem('username') || ''
       const _subjectcodeRaw2 = resolveSubjectCode() || ''
-      // When standalone mode is ON, always use 'generic'
-      const subjectcode = localStorage.getItem('standalone_mode') === '1' ? 'generic' : _subjectcodeRaw2
+      // The generic subject only where Evaluation is not in the workflow
+      const subjectcode = isGenericSubjectWorkflow() ? 'generic' : _subjectcodeRaw2
       const workspaceidRaw = sessionStorage.getItem('workspaceid') || sessionStorage.getItem('workspacesid') || '0'
       const workspaceid = Number(workspaceidRaw) || 0
 
@@ -7830,7 +6413,7 @@ const OCREvaluation = ({
       if (proc && proc.ocr_extracted_text && typeof proc.ocr_extracted_text === 'object') {
         for (const [qk, imgMap] of Object.entries(proc.ocr_extracted_text)) {
           if (!imgMap || typeof imgMap !== 'object') continue;
-          const text = Object.values(imgMap as Record<string, any>)
+          const text = Object.values(ocrQuestionPages(imgMap))
             .filter(Boolean)
             .map(val => (val !== null && typeof val === 'object') ? String((val as any).transcription ?? '') : String(val ?? ''))
             .filter(Boolean)
@@ -7877,7 +6460,7 @@ const OCREvaluation = ({
       //   console.error('Failed to update status (evaluation approved) after evaluate-text', statusErr)
       // }
 
-      toast.success(`Evaluation triggered for ${registrationnumber}`)
+      toast.success(`Evaluation started for ${registrationnumber}`)
 
       // Silently refresh candidate list so status updates reflect immediately
       if (selectedWorkspace) {
@@ -7885,7 +6468,7 @@ const OCREvaluation = ({
       }
     } catch (err) {
       console.error('Failed to run evaluation', err)
-      toast.error(`Failed to trigger evaluation for ${registrationnumber}. Please try again.`)
+      toast.error(`Unable to start the evaluation for ${registrationnumber}. Please try again.`)
     } finally {
       setRunningEvalCandidates(prev => { const next = new Set(prev); next.delete(candidate.id); return next })
     }
@@ -7938,7 +6521,7 @@ const OCREvaluation = ({
         }
       } catch (e) {
         console.error('Failed to load segmented images', e)
-        toast.error('Failed to load candidate information')
+        toast.error('Unable to load candidate information. Please try again.')
       } finally {
         setPhase1Loading(false)
         setPhase1ReviewCandidate(candidate)
@@ -8005,12 +6588,12 @@ const OCREvaluation = ({
           fetchAbortControllersRef.current.set(key, controller)
 
           const orgcode = sessionStorage.getItem('orgCode') || sessionStorage.getItem('orgcode') || 'ICME01'
-          const custcode = 'ICME'
+          const custcode = CUST_CODE
           const usercode = sessionStorage.getItem('userCode') || sessionStorage.getItem('usercode') || 'icmeuer01'
           const type = requestType || 1
           const _subjectcodeRaw3 = resolveSubjectCode() || selectedSubject || 'S1'
-          // When standalone mode is ON, always use 'generic'
-          const subjectcode = localStorage.getItem('standalone_mode') === '1' ? 'generic' : _subjectcodeRaw3
+          // The generic subject only where Evaluation is not in the workflow
+          const subjectcode = isGenericSubjectWorkflow() ? 'generic' : _subjectcodeRaw3
           const workspaceidRaw = String(selectedWorkspace?.id || sessionStorage.getItem('workspaceid') || '')
           const workspaceid = /^\d+$/.test(workspaceidRaw) ? Number(workspaceidRaw) : (Number(workspaceidRaw) || 0)
 
@@ -8022,7 +6605,7 @@ const OCREvaluation = ({
           const data = res && res.data ? res.data : null
           if (!data) {
             setPhase1IndexingRecord(null)
-            toast.error('Empty segmentation response')
+            toast.error('No segmentation data was returned. Please try again.')
             resolve()
             return
           }
@@ -8143,7 +6726,10 @@ const OCREvaluation = ({
               normalizedDisplay[qk] = {}
               normalizedRaw[qk] = {}
               urlToRaw[qk] = {}
-              for (const [imgPath, txt] of Object.entries(imgMap as Record<string, any>)) {
+              // Pages only: "subparts" (and the other OCR_QUESTION_META_KEYS)
+              // is not a page, so it must not become a page card. It is kept
+              // aside in ocrQuestionMetaRef and goes back in on save.
+              for (const [imgPath, txt] of Object.entries(ocrQuestionPages(imgMap))) {
                 const rawPath = String(imgPath || '')
                 const url = toDisplayableImageUrl(rawPath)
                 // txt may be a plain string (legacy) or a rich object (new API format)
@@ -8163,6 +6749,7 @@ const OCREvaluation = ({
               } catch {
                 setOcrOriginalExtractedTextByQuestionRaw(normalizedRaw)
               }
+              ocrQuestionMetaRef.current = { registernumber, byQuestion: ocrQuestionMetaOf(proc.ocr_extracted_text) }
             }
             setOcrImageUrlToRawPathByQuestion(urlToRaw)
             if (type === 2) {
@@ -8176,6 +6763,7 @@ const OCREvaluation = ({
             setOcrExtractedTextByQuestionRaw(null)
             if (type === 2) {
               setOcrOriginalExtractedTextByQuestionRaw(null)
+              ocrQuestionMetaRef.current = null
             }
             setOcrImageUrlToRawPathByQuestion(null)
           }
@@ -8234,7 +6822,7 @@ const OCREvaluation = ({
             // aborted; ignore
           } else {
             console.error('Failed to fetch segmentation data', err)
-            toast.error('Failed to load segmentation data')
+            toast.error('Unable to load segmentation data. Please try again.')
             setPhase1IndexingRecord(null)
             setAnswerSheets([])
           }
@@ -8267,7 +6855,7 @@ const OCREvaluation = ({
   const handleRestartEvaluation = React.useCallback(async (candidate: CandidateData) => {
     const registrationnumber = (candidate.registrationName && candidate.registrationName.trim()) || String(candidate.id)
     const orgcode = sessionStorage.getItem('orgCode') || 'ICME01'
-    const custcode = 'ICME'
+    const custcode = CUST_CODE
     const usercode = sessionStorage.getItem('userCode') || sessionStorage.getItem('username') || ''
     const subjectcode = resolveSubjectCode() || selectedSubject || 'S1'
     const workspaceidRaw = String(selectedWorkspace?.id || sessionStorage.getItem('workspaceid') || '')
@@ -8302,7 +6890,7 @@ const OCREvaluation = ({
       setInProgressSince(prev => { const n = { ...prev }; delete n[candidate.id]; return n })
       if (selectedWorkspace) void loadCandidatesForWorkspace(selectedWorkspace, { silent: true })
     } catch (err) {
-      toast.error('Failed to restart evaluation. Please try again.')
+      toast.error('Unable to restart the evaluation. Please try again.')
     } finally {
       setRestartingCandidates(prev => { const n = new Set(prev); n.delete(candidate.id); return n })
     }
@@ -8310,21 +6898,21 @@ const OCREvaluation = ({
 
   const submitReEvaluationRequest = React.useCallback(async () => {
     if (!reEvaluationPrompt.trim()) {
-      toast.error('Please provide re-evaluation instructions')
+      toast.error('Enter re-evaluation instructions.')
       return
     }
     if (!evaluationReviewCandidate) {
-      toast.error('No candidate selected for re-evaluation')
+      toast.error('No candidate is selected for re-evaluation.')
       return
     }
 
     if (!reEvaluationIsAll && (!reEvaluationQuestions || reEvaluationQuestions.length === 0)) {
-      toast.error('Please select a question to re-evaluate')
+      toast.error('Select a question to re-evaluate.')
       return
     }
 
     const orgcode = sessionStorage.getItem('orgCode') || sessionStorage.getItem('orgcode') || 'ICME01'
-    const custcode = 'ICME'
+    const custcode = CUST_CODE
     const usercode = sessionStorage.getItem('userCode') || sessionStorage.getItem('usercode') || 'icmeuer01'
     const registrationnumber = (evaluationReviewCandidate.registrationName && evaluationReviewCandidate.registrationName.trim()) || String(evaluationReviewCandidate.id || '')
     const subjectcode = resolveSubjectCode() || selectedSubject || 'S1'
@@ -8347,11 +6935,11 @@ const OCREvaluation = ({
       setReEvaluationSubmitting(true)
       const res = await axios.post(API_ENDPOINTS.runEvaluation, sanitizePayload(payload))
       if (!res || (res.status !== 200 && res.status !== 201 && res.status !== 204)) {
-        toast.error(`Failed to submit re-evaluation (status ${res?.status ?? 'unknown'})`)
+        toast.error(`Unable to submit the re-evaluation request (error ${res?.status ?? 'unknown'}).`)
         return
       }
 
-      toast.success('Re-evaluation request submitted successfully')
+      toast.success('Re-evaluation request submitted')
       setShowReEvaluationDialog(false)
       setReEvaluationPrompt('')
       setReEvaluationIsAll(true)
@@ -8384,7 +6972,7 @@ const OCREvaluation = ({
       }
     } catch (err) {
       console.error('Failed to submit re-evaluation request', err)
-      toast.error('Failed to submit re-evaluation request. Please try again.')
+      toast.error('Unable to submit the re-evaluation request. Please try again.')
     } finally {
       setReEvaluationSubmitting(false)
     }
@@ -8399,7 +6987,7 @@ const OCREvaluation = ({
   const openReEvaluationForQuestion = React.useCallback((questionId: number) => {
     const qid = Number(questionId)
     if (!Number.isFinite(qid) || qid <= 0) {
-      toast.error('Invalid question selected')
+      toast.error('The selected question is not valid.')
       return
     }
     setReEvaluationIsAll(false)
@@ -8418,13 +7006,13 @@ const OCREvaluation = ({
       return
     }
     if (!evaluationReviewCandidate) {
-      toast.error('No candidate selected')
+      toast.error('No candidate is selected.')
       return
     }
     const activeQ = questions[evalActiveQuestionIndex]
     const qid = Number(activeQ?.id ?? (evalActiveQuestionIndex + 1))
     if (!Number.isFinite(qid) || qid <= 0) {
-      toast.error('Invalid question selected')
+      toast.error('The selected question is not valid.')
       return
     }
     const raw = getEvaluationRawEntryForQuestion(evaluationDataMap, activeQ, evalActiveQuestionIndex)
@@ -8460,15 +7048,15 @@ const OCREvaluation = ({
    */
   const handleEditOcrReEvaluate = React.useCallback(async () => {
     if (!isEvaluationOnly) {
-      toast.error('Edit OCR is only available when Evaluation is the only enabled workflow stage')
+      toast.error('Edit OCR is only available when Evaluation is the only enabled workflow stage.')
       return
     }
     if (!evaluationReviewCandidate) {
-      toast.error('No candidate selected')
+      toast.error('No candidate is selected.')
       return
     }
     if (editOcrQuestionId == null) {
-      toast.error('No question selected for re-evaluation')
+      toast.error('Select a question to re-evaluate.')
       return
     }
     if (editOcrSubmitting) return // prevent duplicate clicks
@@ -8477,7 +7065,7 @@ const OCREvaluation = ({
     const qidNum = editOcrQuestionId
 
     const orgcode = sessionStorage.getItem('orgCode') || sessionStorage.getItem('orgcode') || 'ICME01'
-    const custcode = 'ICME'
+    const custcode = CUST_CODE
     const usercode = sessionStorage.getItem('userCode') || sessionStorage.getItem('usercode') || 'icmeuer01'
     const registrationnumber = (evaluationReviewCandidate.registrationName && evaluationReviewCandidate.registrationName.trim()) || String(evaluationReviewCandidate.id || '')
     const subjectcode = resolveSubjectCode() || selectedSubject || 'S1'
@@ -8532,11 +7120,14 @@ const OCREvaluation = ({
       const existingQVal = existingOcrExtracted[matchingKey]
 
       if (existingQVal && typeof existingQVal === 'object' && !Array.isArray(existingQVal)) {
-        const imgKeys = Object.keys(existingQVal)
+        // Only the question's pages take the edited text - "subparts" is not a
+        // page (OCR_QUESTION_META_KEYS).
+        const existingPages = ocrQuestionPages(existingQVal)
+        const imgKeys = Object.keys(existingPages)
         if (imgKeys.length > 0) {
-          const updatedImgMap: Record<string, any> = { ...existingQVal }
+          const updatedImgMap: Record<string, any> = { ...existingPages }
           const firstKey = imgKeys[0]
-          const firstVal = existingQVal[firstKey]
+          const firstVal = existingPages[firstKey]
           if (firstVal && typeof firstVal === 'object') {
             updatedImgMap[firstKey] = { ...firstVal, transcription: editOcrText }
           } else {
@@ -8544,14 +7135,20 @@ const OCREvaluation = ({
           }
           for (let i = 1; i < imgKeys.length; i++) {
             const k = imgKeys[i]
-            const v = existingQVal[k]
+            const v = existingPages[k]
             if (v && typeof v === 'object') {
               updatedImgMap[k] = { ...v, transcription: '' }
             } else {
               updatedImgMap[k] = ''
             }
           }
-          existingOcrExtracted[matchingKey] = updatedImgMap
+          // Subparts stay only if the text is unchanged: re-evaluation marks
+          // each sub-question against its subpart, so subparts split from the
+          // old text would hide this edit from it.
+          existingOcrExtracted[matchingKey] = withOcrQuestionMeta(
+            { [matchingKey]: updatedImgMap },
+            ocrQuestionMetaOf({ [matchingKey]: existingQVal }),
+          )[matchingKey]
         } else {
           existingOcrExtracted[matchingKey] = { [matchingKey]: editOcrText }
         }
@@ -8578,7 +7175,7 @@ const OCREvaluation = ({
 
       const saveRes = await axios.post(API_ENDPOINTS.saveOcrData, sanitizePayload(saveOcrPayload))
       if (!saveRes || (saveRes.status !== 200 && saveRes.status !== 201 && saveRes.status !== 204)) {
-        toast.error(`Failed to save OCR data (status ${saveRes?.status ?? 'unknown'}). Re-evaluation was not started.`)
+        toast.error(`Unable to save OCR data (error ${saveRes?.status ?? 'unknown'}). Re-evaluation was not started.`)
         return
       }
 
@@ -8597,6 +7194,8 @@ const OCREvaluation = ({
           evaluationData: {
             ...prev.evaluationData!,
             extractedInfo: editOcrText,
+            // The edited text replaces the recording's transcript in the card.
+            recordings: undefined,
           }
         } : prev)
       }
@@ -8627,11 +7226,11 @@ const OCREvaluation = ({
       }
       const runRes = await axios.post(API_ENDPOINTS.runEvaluation, sanitizePayload(runPayload))
       if (!runRes || (runRes.status !== 200 && runRes.status !== 201 && runRes.status !== 202 && runRes.status !== 204)) {
-        toast.error(`Re-evaluation request failed (status ${runRes?.status ?? 'unknown'}).`)
+        toast.error(`Re-evaluation request failed (error ${runRes?.status ?? 'unknown'}). Please try again.`)
         return
       }
 
-      toast.success(`OCR saved and re-evaluation triggered for Question ${qidNum}`)
+      toast.success(`OCR saved and re-evaluation started for Question ${qidNum}`)
 
       // ── Step 5: Update status (Evaluation phase, approved) ─────────────────
       try {
@@ -8661,7 +7260,7 @@ const OCREvaluation = ({
 
     } catch (err) {
       console.error('Edit OCR re-evaluation failed', err)
-      toast.error('Failed to save OCR or re-evaluate. Please try again.')
+      toast.error('Unable to save the OCR text or start re-evaluation. Please try again.')
       // Leave the dialog open so the user can retry with their edited text intact.
     } finally {
       setEditOcrSubmitting(false)
@@ -8830,10 +7429,20 @@ const OCREvaluation = ({
       }
     } catch (e) { void e }
 
+    // Audio / video answers: the timed transcript saved with the evaluation.
+    // Shown only while the marked text still contains it - after an Edit OCR
+    // the edited text is what counts, so the plain text shows instead.
+    const extractedInfo = String(raw.extracted_text ?? '') || ''
+    const squash = (t: string) => t.replace(/\s+/g, ' ').trim()
+    const recordings = normalizeEvaluationRecordings(raw.recordings)
+    const recordingsMatch = recordings.length > 0
+      && recordings.every(r => squash(extractedInfo).includes(squash(r.sentences.map(s => s.text).join(' '))))
+
     const mapped: EvaluationData = {
       questionTitle: activeQuestion?.text || String(activeQuestion?.id ?? (evalActiveQuestionIndex + 1)),
       maxScore: Number(raw.marks_max ?? activeQuestion?.maxScore ?? 0),
-      extractedInfo: String(raw.extracted_text ?? '') || '',
+      extractedInfo,
+      recordings: recordingsMatch ? recordings : undefined,
       keypoints: keypoints.length ? keypoints : [],
       evaluationScore: Number(raw.marks_awarded ?? 0),
       missing: missing,
@@ -8899,15 +7508,15 @@ const OCREvaluation = ({
     const toPage = parseInt(toPageInput)
 
     if (!fromPage || fromPage < 1 || fromPage > answerSheets.length) {
-      toast.error(`Please enter a valid "From" page number (1-${answerSheets.length})`)
+      toast.error(`Enter a valid "From" page number (1–${answerSheets.length}).`)
       return
     }
     if (!toPage || toPage < 1 || toPage > answerSheets.length) {
-      toast.error(`Please enter a valid "To" page number (1-${answerSheets.length})`)
+      toast.error(`Enter a valid "To" page number (1–${answerSheets.length}).`)
       return
     }
     if (fromPage === toPage) {
-      toast.error("From and To page numbers must be different")
+      toast.error('The "From" and "To" page numbers must be different.')
       return
     }
 
@@ -8924,7 +7533,7 @@ const OCREvaluation = ({
     setAnswerSheets(updatedSheets)
     setFromPageInput("")
     setToPageInput("")
-    toast.success(`Page ${fromPage} repositioned to position ${toPage}`)
+    toast.success(`Page ${fromPage} moved to position ${toPage}`)
   }
 
   // Helper: build a flat list of all known page paths from the segmentation record
@@ -9007,11 +7616,11 @@ const OCREvaluation = ({
 
   const untagImage = (pagePath: string) => {
     if (!phase1ReviewCandidate?.quickApprove) {
-      toast.error('Enable Quick Approve to edit mappings')
+      toast.error('Enable Quick Approve to edit page mappings.')
       return
     }
     if (!phase1IndexingRecord) {
-      toast.error('No segmentation data available')
+      toast.error('No segmentation data is available.')
       return
     }
     const mapping = { ...(phase1IndexingRecord.question_page_mapping || {}) }
@@ -9041,17 +7650,17 @@ const OCREvaluation = ({
       // Persist change
       void savePhase1Mapping(newRecord)
     } else {
-      toast.error('Image not assigned')
+      toast.error('This image is not assigned to a question.')
     }
   }
 
   const moveImageToPagesToReview = React.useCallback((pagePath: string) => {
     if (!phase1ReviewCandidate?.quickApprove) {
-      toast.error('Enable Quick Approve to edit mappings')
+      toast.error('Enable Quick Approve to edit page mappings.')
       return
     }
     if (!phase1IndexingRecord) {
-      toast.error('No segmentation data available')
+      toast.error('No segmentation data is available.')
       return
     }
     const raw = String(pagePath ?? '').trim()
@@ -9143,7 +7752,7 @@ const OCREvaluation = ({
     toast.success(
       stillTaggedElsewhere
         ? `Removed from this question. Still tagged to Question ${otherHolders.join(', ')}.`
-        : 'Moved image to pages to review'
+        : 'Image moved to Pages to Review'
     )
     void savePhase1Mapping(newRecord)
   }, [activeQuestionIndex, buildAnswerSheetsFromPaths, getQuestionKey, phase1IndexingRecord, phase1ReviewCandidate?.quickApprove, phase1ViewMode, questions, savePhase1Mapping])
@@ -9155,11 +7764,11 @@ const OCREvaluation = ({
    */
   const moveBlankPageToReview = React.useCallback((pagePath: string) => {
     if (!phase1ReviewCandidate?.quickApprove) {
-      toast.error('Enable Quick Approve to edit mappings')
+      toast.error('Enable Quick Approve to edit page mappings.')
       return
     }
     if (!phase1IndexingRecord) {
-      toast.error('No segmentation data available')
+      toast.error('No segmentation data is available.')
       return
     }
     const raw = String(pagePath ?? '').trim()
@@ -9197,7 +7806,7 @@ const OCREvaluation = ({
 
   const reorderPhase1Pages = React.useCallback((fromIndex: number, toIndex: number) => {
     if (!phase1ReviewCandidate?.quickApprove) {
-      toast.error('Enable Quick Approve to edit mappings')
+      toast.error('Enable Quick Approve to edit page mappings.')
       return
     }
     if (!phase1IndexingRecord) return
@@ -9246,7 +7855,7 @@ const OCREvaluation = ({
     if (!record) return false
     try {
       const orgcode = sessionStorage.getItem('orgCode') || sessionStorage.getItem('orgcode') || record.orgcode || 'ICME01'
-      const custcode = 'ICME'
+      const custcode = CUST_CODE
       const usercode = sessionStorage.getItem('userCode') || sessionStorage.getItem('usercode') || 'ICMEUserone'
       const registrationnumber = (phase1ReviewCandidate?.registrationName && phase1ReviewCandidate.registrationName.trim())
         || record.registration_number
@@ -9367,7 +7976,7 @@ const OCREvaluation = ({
       return true
     } catch (err) {
       console.warn('Failed to persist mapping', err)
-      toast.error('Failed to save mappings')
+      toast.error('Unable to save mappings. Please try again.')
       return false
     }
   }
@@ -9387,11 +7996,11 @@ const OCREvaluation = ({
 
   const handleAssignPagesToQuestion = () => {
     if (!phase1ReviewCandidate?.quickApprove) {
-      toast.error('Enable Quick Approve to reposition pages')
+      toast.error('Enable Quick Approve to reposition pages.')
       return
     }
     if (!phase1IndexingRecord) {
-      toast.error('No segmentation data available')
+      toast.error('No segmentation data is available.')
       return
     }
     const questionKey = getQuestionKey(questions?.[activeQuestionIndex]?.id, activeQuestionIndex)
@@ -9403,7 +8012,7 @@ const OCREvaluation = ({
       return
     }
     if (selected.length === 0) {
-      toast.error('Please select at least one page')
+      toast.error('Select at least one page.')
       return
     }
     // Update the local indexing record mapping for this question
@@ -9444,7 +8053,7 @@ const OCREvaluation = ({
 
   const handleReorderPage = (fromIndex: number, toPosition: number) => {
     if (toPosition < 1 || toPosition > answerSheets.length) {
-      toast.error(`Invalid position. Please enter a number between 1 and ${answerSheets.length}`)
+      toast.error(`Invalid position. Enter a number between 1 and ${answerSheets.length}.`)
       return
     }
 
@@ -9500,13 +8109,13 @@ const OCREvaluation = ({
       })()
 
       if (!hasMappingInSession) {
-        toast.error('Please Modify at least one image to a question before approving.')
+        toast.error('Assign at least one image to a question before approving.')
         return
       }
     } catch (e) {
       // If storage access fails, be conservative and abort approval so user can retry
       console.warn('Failed to read mapping from sessionStorage', e)
-      toast.error('Unable to verify mapping; please try again.')
+      toast.error('Unable to verify the page mapping. Please try again.')
       return
     }
 
@@ -9561,7 +8170,7 @@ const OCREvaluation = ({
       } catch (e) {
         console.warn('Error while determining whether to save mapping', e)
         // Be conservative: if an error occurs, stop approval so user can retry.
-        toast.error('Failed to verify mapping changes. Please try again.')
+        toast.error('Unable to verify the mapping changes. Please try again.')
         return
       }
 
@@ -9569,8 +8178,16 @@ const OCREvaluation = ({
       let latestWorkflowStages = workflowStages;
       try {
         const orgCode = sessionStorage.getItem('orgCode') || sessionStorage.getItem('orgcode') || 'ICMELIVE';
-        const custCode = sessionStorage.getItem('custCode') || 'ICME';
-        const configApiUrl = `${API_BASE1}/get-config-info?OrgCode=${orgCode}&CustCode=${custCode}&AppCode=AImarking`;
+        const custCode = sessionStorage.getItem('custCode') || CUST_CODE;
+        // Scope to the exact year+cycle this approval is for, same as fetchConfig.
+        const approveYearCode = sessionStorage.getItem('yearcode') || sessionStorage.getItem('yearCode') || '';
+        const approveCycleTypeId = sessionStorage.getItem('cycletypeid') || sessionStorage.getItem('cycleTypeId') || '';
+        const approveCycleCode = sessionStorage.getItem('cyclecode') || sessionStorage.getItem('cycleCode') || '';
+        const approveConfigParams = new URLSearchParams({ OrgCode: orgCode, CustCode: custCode, AppCode: 'AImarking' });
+        if (approveYearCode) approveConfigParams.set('YearCode', approveYearCode);
+        if (approveCycleTypeId) approveConfigParams.set('CycleTypeId', approveCycleTypeId);
+        if (approveCycleCode) approveConfigParams.set('CycleCode', approveCycleCode);
+        const configApiUrl = `${API_BASE1}/get-config-info?${approveConfigParams.toString()}`;
         const configRes = await fetch(configApiUrl, { cache: 'no-store' });
         if (configRes.ok) {
           const configData = await configRes.json();
@@ -9597,11 +8214,11 @@ const OCREvaluation = ({
         // under the new question mapping (type=2 -> edit ocr_extracted_text -> save-ocr-data).
         try {
           const orgcode = sessionStorage.getItem('orgCode') || sessionStorage.getItem('orgcode') || 'ICME01'
-          const custcode = 'ICME'
+          const custcode = CUST_CODE
           const usercode = sessionStorage.getItem('userCode') || sessionStorage.getItem('usercode') || 'ICMEUserone'
           const _subjectcodeRaw4 = resolveSubjectCode() || selectedSubject || 'S1'
-          // When standalone mode is ON, always use 'generic'
-          const subjectcode = localStorage.getItem('standalone_mode') === '1' ? 'generic' : _subjectcodeRaw4
+          // The generic subject only where Evaluation is not in the workflow
+          const subjectcode = isGenericSubjectWorkflow() ? 'generic' : _subjectcodeRaw4
 
           const procPayload = {
             orgcode,
@@ -9637,7 +8254,7 @@ const OCREvaluation = ({
           if (rawOcrText) {
             for (const perQ of Object.values(rawOcrText)) {
               if (!perQ || typeof perQ !== 'object') continue
-              for (const [imgPath, txt] of Object.entries(perQ)) {
+              for (const [imgPath, txt] of Object.entries(ocrQuestionPages(perQ))) {
                 const p = String(imgPath ?? '').trim()
                 if (!p) continue
                 if (imageToText[p] == null) {
@@ -9677,6 +8294,10 @@ const OCREvaluation = ({
             rebuiltOcr[qk] = perQ
           }
 
+          // Each question keeps its subparts while its text is unchanged by
+          // the new mapping (withOcrQuestionMeta).
+          const rebuiltOcrWithMeta = withOcrQuestionMeta(rebuiltOcr, ocrQuestionMetaOf(rawOcrText))
+
           const saveOcrPayload = {
             custcode,
             orgcode,
@@ -9687,7 +8308,7 @@ const OCREvaluation = ({
               summary: (proc && typeof proc === 'object' && (proc as any).summary && typeof (proc as any).summary === 'object')
                 ? (proc as any).summary
                 : (standardsSummary || {}),
-              ocr_extracted_text: rebuiltOcr,
+              ocr_extracted_text: rebuiltOcrWithMeta,
               standards_evaluation: (proc && typeof proc === 'object' && (proc as any).standards_evaluation && typeof (proc as any).standards_evaluation === 'object')
                 ? (proc as any).standards_evaluation
                 : (standardsEvaluation || {}),
@@ -9842,7 +8463,7 @@ const OCREvaluation = ({
       }
     } catch (err) {
       console.error('Failed to approve segmentation/indexing', err)
-      toast.error('Failed to approve. Please try again.')
+      toast.error('Unable to approve. Please try again.')
     } finally {
       setPhase1ApproveSaving(false)
     }
@@ -9895,16 +8516,29 @@ const OCREvaluation = ({
 
       const candidateForSave = ocrReviewCandidate
 
-      // Auto-commit in-progress edit (if user didn't hit Save yet)
+      // Auto-commit in-progress edit (if user didn't hit Save yet). The state
+      // update lands after this run, so the edited map is also kept here
+      // (rawWithPendingEdit) and is what gets checked and saved below.
+      let rawWithPendingEdit: typeof ocrExtractedTextByQuestionRaw = ocrExtractedTextByQuestionRaw
+      let hasPendingEdit = false
       if (editingSegmentId != null && editedSegmentOcrText.trim()) {
         const activeQuestionKey = getQuestionKey(questions[ocrActiveQuestionIndex]?.id, ocrActiveQuestionIndex)
         const segments = mapOcrExtractedToSegments(activeQuestionKey)
         const seg = segments.find(sg => getSegmentEditKey(activeQuestionKey, sg.imageUrl) === editingSegmentId)
         if (seg) {
-          commitOcrEdit(activeQuestionKey, seg.imageUrl, editedSegmentOcrText)
+          const editedValue = buildEditedSegmentValue(activeQuestionKey, seg, editedSegmentOcrText)
+          commitOcrEdit(activeQuestionKey, seg.imageUrl, editedValue)
           setSegmentOcrTexts(prev => ({ ...prev, [editingSegmentId]: editedSegmentOcrText }))
           setEditingSegmentId(null)
           setEditedSegmentOcrText("")
+          const pendingRawPath = ocrImageUrlToRawPathByQuestion?.[activeQuestionKey]?.[seg.imageUrl] || ''
+          if (pendingRawPath) {
+            rawWithPendingEdit = {
+              ...(ocrExtractedTextByQuestionRaw || {}),
+              [activeQuestionKey]: { ...(ocrExtractedTextByQuestionRaw?.[activeQuestionKey] || {}), [pendingRawPath]: editedValue },
+            }
+            hasPendingEdit = true
+          }
           // Persist the just-committed edit to sessionStorage so approval check can find it
           try {
             const registrationnumber = (candidateForSave.registrationName && candidateForSave.registrationName.trim()) || String(candidateForSave.id || '')
@@ -9915,7 +8549,7 @@ const OCREvaluation = ({
             const base = ocrExtractedTextByQuestionRaw ? { ...ocrExtractedTextByQuestionRaw } : {}
             if (rawPath) {
               const perQ = { ...(base[activeQuestionKey] || {}) }
-              perQ[rawPath] = editedSegmentOcrText
+              perQ[rawPath] = editedValue
               base[activeQuestionKey] = perQ
             }
             sessionStorage.setItem(key, JSON.stringify({ ocr_extracted_text: base || {}, savedAt: Date.now() }))
@@ -9926,18 +8560,18 @@ const OCREvaluation = ({
       }
 
       const orgcode = sessionStorage.getItem('orgCode') || sessionStorage.getItem('orgcode') || 'ICME01'
-      const custcode = 'ICME'
+      const custcode = CUST_CODE
       const usercode = sessionStorage.getItem('userCode') || sessionStorage.getItem('usercode') || 'icmeuserone'
       const registrationnumber = (candidateForSave.registrationName && candidateForSave.registrationName.trim()) || String(candidateForSave.id || '')
       const _subjectcodeRaw5 = resolveSubjectCode() || selectedSubject || 'S1'
-      // When standalone mode is ON, always use 'generic'
-      const subjectcode = localStorage.getItem('standalone_mode') === '1' ? 'generic' : _subjectcodeRaw5
+      // The generic subject only where Evaluation is not in the workflow
+      const subjectcode = isGenericSubjectWorkflow() ? 'generic' : _subjectcodeRaw5
       const workspaceidRaw = String(selectedWorkspace?.id || sessionStorage.getItem('workspaceid') || '')
       const workspaceid = /^\d+$/.test(workspaceidRaw) ? Number(workspaceidRaw) : (Number(workspaceidRaw) || 0)
 
-      const rawOcrText = ocrExtractedTextByQuestionRaw
+      const rawOcrText = rawWithPendingEdit
       if (!rawOcrText) {
-        toast.error('No OCR extracted text available to save.')
+        toast.error('There is no extracted OCR text to save.')
         return
       }
 
@@ -9960,17 +8594,17 @@ const OCREvaluation = ({
         const hasOcrInMemory = !!(ocrExtractedTextByQuestionRaw && Object.keys(ocrExtractedTextByQuestionRaw).some(qk => Object.keys(ocrExtractedTextByQuestionRaw[qk] || {}).length > 0))
 
         if (!hasOcrInSession && !hasOcrInMemory) {
-          toast.error('No OCR edits found. Please update OCR text before approving.')
+          toast.error('No OCR edits found. Update the OCR text before approving.')
           return
         }
 
         // Check if OCR text was actually changed from the original
         const hasActualEdits = (() => {
           // If there are pending in-memory segment edits, consider it edited
-          if (Object.keys(segmentOcrTexts).length > 0) return true
+          if (hasPendingEdit || Object.keys(segmentOcrTexts).length > 0) return true
 
           // Compare current OCR text with original to detect changes
-          const current = ocrExtractedTextByQuestionRaw
+          const current = rawWithPendingEdit
           const original = ocrOriginalExtractedTextByQuestionRaw
           if (!original) return true // No original captured means it's a fresh load — allow
           if (!current) return false
@@ -9988,12 +8622,12 @@ const OCREvaluation = ({
         })()
 
         if (!hasActualEdits) {
-          toast.warning('OCR data has not been edited. Please edit the OCR data before approving.')
+          toast.warning('The OCR text has not been edited. Edit the OCR text before approving.')
           return
         }
       } catch (e) {
         console.warn('Failed to read OCR data from sessionStorage', e)
-        toast.error('Unable to verify OCR edits; please try again.')
+        toast.error('Unable to verify the OCR edits. Please try again.')
         return
       }
 
@@ -10073,6 +8707,14 @@ const OCREvaluation = ({
         alignedOcrText = rawOcrText as Record<string, Record<string, string>>
       }
 
+      // The subparts the review left out go back in for every question whose
+      // text is unchanged, so evaluation still marks per sub-question.
+      const loadedOcrMeta = ocrQuestionMetaRef.current
+      const ocrTextToSave = withOcrQuestionMeta(
+        alignedOcrText,
+        loadedOcrMeta && loadedOcrMeta.registernumber === registrationnumber ? loadedOcrMeta.byQuestion : null,
+      )
+
       const payload = {
         custcode,
         orgcode,
@@ -10081,7 +8723,7 @@ const OCREvaluation = ({
         workspaceid,
         ocrdata: {
           summary: standardsSummary || {},
-          ocr_extracted_text: alignedOcrText,
+          ocr_extracted_text: ocrTextToSave,
           standards_evaluation: standardsEvaluation || {},
         },
         remainingcount: (ocrSaveMeta?.remainingCount ?? ocrSaveMeta?.remainingcount),
@@ -10094,14 +8736,14 @@ const OCREvaluation = ({
         setOcrApproveSaving(true)
         const res = await axios.post(API_ENDPOINTS.saveOcrData, sanitizePayload(payload))
         if (!res || (res.status !== 200 && res.status !== 201 && res.status !== 204)) {
-          toast.error(`Failed to save OCR data (status ${res?.status ?? 'unknown'})`)
+          toast.error(`Unable to save OCR data (error ${res?.status ?? 'unknown'}). Please try again.`)
           return
         }
 
         // After save-ocr-data, trigger standards recalculation.
         try {
           const recalcQuestions = getChangedQuestionNumbersFromOcrText(
-            ocrExtractedTextByQuestionRaw,
+            rawWithPendingEdit,
             ocrOriginalExtractedTextByQuestionRaw
           )
 
@@ -10128,7 +8770,11 @@ const OCREvaluation = ({
             })
           }
 
-          if (recalcQuestionsWithImages.length > 0) {
+          if (!workflowStages.evaluation) {
+            // No Evaluation configured (e.g. OCR only): there is no type-3
+            // evaluation to clean up, and re-saving one here would write an
+            // empty evaluation record for the candidate.
+          } else if (recalcQuestionsWithImages.length > 0) {
 
             // Mixed case: run cleanup LAST so type-3 data removes no-image-path questions
             // and recomputes rank/total after recalculate-standards response.
@@ -10185,7 +8831,7 @@ const OCREvaluation = ({
             })
           } catch (eUpd) {
             console.warn('Failed to update status (type=2) after recalculation', eUpd)
-            toast.error('Recalculation succeeded but updating status failed. Please try again.')
+            toast.error('Recalculation succeeded, but the status could not be updated. Please try again.')
           }
 
         } catch (e2) {
@@ -10229,7 +8875,7 @@ const OCREvaluation = ({
         }
       } catch (err) {
         console.error('Failed to save OCR data', err)
-        toast.error('Failed to save OCR data. Please try again.')
+        toast.error('Unable to save OCR data. Please try again.')
       } finally {
         setOcrApproveSaving(false)
       }
@@ -10282,6 +8928,123 @@ const OCREvaluation = ({
   const isLogoutDisabled = isPageLoaderActive || isUploading || isCreatingWorkspace
   const isAnyUploadInProgress = uploadTotalFiles > 0 && uploadCompletedFiles < uploadTotalFiles
 
+  // ---- Evaluation Results table ----------------------------------------------
+  // Derived lists are memoised so a render that does not touch the candidates,
+  // search or filters (a dialog opening, a selection, upload progress) reuses
+  // them instead of re-filtering, re-sorting and re-grouping every candidate.
+
+  // Search + status filter, then the optional marks sort.
+  const filteredCandidates = React.useMemo(() => {
+    const list = candidates.filter(candidate => {
+      // Search filter
+      const matchesSearch = candidate.candidateName.toLowerCase().includes(searchQuery.toLowerCase())
+
+      // Status filter
+      let matchesStatus = statusFilter === "all"
+      if (!matchesStatus) {
+        if (phaseFilter === "all") {
+          matchesStatus = candidate.phase1 === statusFilter || candidate.phase2 === statusFilter || evaluationDisplayStatusFor(candidate, ocrConfidenceThreshold) === statusFilter
+        } else if (phaseFilter === "phase1") {
+          matchesStatus = candidate.phase1 === statusFilter
+        } else if (phaseFilter === "phase2") {
+          matchesStatus = candidate.phase2 === statusFilter
+        } else if (phaseFilter === "phase3") {
+          matchesStatus = evaluationDisplayStatusFor(candidate, ocrConfidenceThreshold) === statusFilter
+        }
+      }
+
+      return matchesSearch && matchesStatus
+    })
+
+    // Marks sort — "none" leaves filteredCandidates in its normal
+    // order. Candidates with no score yet always sink to the end,
+    // in either direction, rather than competing with a real value.
+    if (marksSortOrder !== 'none') {
+      list.sort((a, b) => {
+        const aHas = typeof a.evaluationMarks === 'number'
+        const bHas = typeof b.evaluationMarks === 'number'
+        if (aHas && !bHas) return -1
+        if (!aHas && bHas) return 1
+        if (!aHas && !bHas) return 0
+        return marksSortOrder === 'asc'
+          ? (a.evaluationMarks as number) - (b.evaluationMarks as number)
+          : (b.evaluationMarks as number) - (a.evaluationMarks as number)
+      })
+    }
+    return list
+  }, [candidates, searchQuery, statusFilter, phaseFilter, marksSortOrder, ocrConfidenceThreshold])
+
+  // Folder grouping for workspaces uploaded as folders / ZIPs.
+  const candidateFolderGroups = React.useMemo(() => {
+    const candidatesWithCategory = filteredCandidates.filter(c => c.category && String(c.category).trim() !== '')
+    const candidatesWithoutCategory = filteredCandidates.filter(c => !c.category || String(c.category).trim() === '')
+    const groupedCandidates = candidatesWithCategory.reduce((acc, candidate) => {
+      const category = String(candidate.category)
+      if (!acc[category]) acc[category] = []
+      acc[category].push(candidate)
+      return acc
+    }, {} as Record<string, CandidateData[]>)
+    return { candidatesWithCategory, candidatesWithoutCategory, groupedCandidates }
+  }, [filteredCandidates])
+
+  // Unique folder count based on candidate categories (folder names)
+  const filteredFolderCount = React.useMemo(() => new Set(
+    filteredCandidates.map(c => c.category || "Uncategorized")
+  ).size, [filteredCandidates])
+
+  // Handle individual select
+  const handleSelectCandidate = (id: string, checked: boolean) => {
+    const c = candidates.find(cc => String(cc.id) === String(id))
+    if (!c) return
+    const newSelected = new Set(selectedCandidates)
+    if (checked) newSelected.add(id)
+    else newSelected.delete(id)
+    setSelectedCandidates(newSelected)
+  }
+
+  // Rows are memoised (CandidateRow), so their actions must keep one identity
+  // across renders; each call still runs this render's handler.
+  const candidateRowActions = useLatestHandlers<CandidateRowActions>({
+    selectCandidate: handleSelectCandidate,
+    openCandidateDetails,
+    openPhase1Review: handleOpenPhase1Review,
+    openOcrReview: handleOpenOcrReview,
+    openEvaluationReview: handleOpenEvaluationReview,
+    runOcr: handleRunOcr,
+    restartEvaluation: handleRestartEvaluation,
+    runEvaluation: handleRunEvaluation,
+    quickApproveChange: handleQuickApproveChange,
+  })
+
+  // Everything a row shows, as plain values: a row re-renders only when one of
+  // its own values changes.
+  const candidateRowPropsOf = (candidate: CandidateData): Omit<React.ComponentProps<typeof CandidateRow>, 'layout'> => {
+    const showsScoreChip = candidate.evaluationMarks !== undefined && Number((candidate as any).noqMarker ?? 0) !== 1
+    return {
+      candidate,
+      isSelected: selectedCandidates.has(candidate.id),
+      // Only selectable if candidate's userCode matches the logged-in user
+      isSelectable: !isUserCodeMismatch(candidate.userCode),
+      isCandidateInfoEnabled,
+      showCandidateFileColumns,
+      showSegmentationColumn: effectiveWorkflowStages.segmentation || effectiveWorkflowStages.indexing,
+      showOcrColumn: effectiveWorkflowStages.ocr,
+      showEvaluationColumn: effectiveWorkflowStages.evaluation,
+      showStandardsMetCount: apiConfig?.ocrConfig?.StandardsMetCount !== false,
+      hideQuickApproveColumn,
+      ocrConfidenceThreshold,
+      isOcrRunning: runningOcrCandidates.has(candidate.id),
+      isEvaluationRunning: runningEvalCandidates.has(candidate.id),
+      isRestarting: restartingCandidates.has(candidate.id),
+      isStalled: isCandidateStalled(candidate),
+      evaluationStatus: evaluationDisplayStatus(candidate),
+      isEvaluationStoppedShown: isEvaluationStoppedShown(candidate),
+      evaluationRunTitle: evaluationRunTitle(candidate),
+      passMarkThreshold: showsScoreChip ? getPassMarkThresholdFor(candidate) : undefined,
+      actions: candidateRowActions,
+    }
+  }
+
   return (
     <div className="h-screen bg-gray-50 flex flex-col overflow-hidden">
       {(isPageLoaderActive || isPopupLoaderActive) && <PageLoader />}
@@ -10313,13 +9076,13 @@ const OCREvaluation = ({
                 </div>
               </div>
               <div className="hidden sm:flex flex-col text-left">
-                <span className="text-xs font-semibold uppercase tracking-wide text-teal-600"> upload in progress</span>
-                <span className="text-sm text-slate-500">Uploading and creating workspace</span>
+                <span className="text-xs font-semibold uppercase tracking-wide text-teal-600">Upload in progress</span>
+                <span className="text-sm text-slate-500">Uploading files and creating the workspace</span>
               </div>
             </div>
 
             <h3 className="text-lg font-semibold text-slate-900 text-center">
-              {isAdditionalUploadMode ? "Uploading additional files" : "Preparing OCR workspace"}
+              {isAdditionalUploadMode ? "Uploading Additional Files" : "Preparing OCR Workspace"}
             </h3>
             <p className="text-sm text-slate-500 text-center">
               {isAdditionalUploadMode ? "Please wait while your files are uploaded to the workspace." : "Please keep this tab open while your files are processed."}
@@ -10349,7 +9112,7 @@ const OCREvaluation = ({
                       <Loader2 className="w-5 h-5 text-teal-600 animate-spin" />
                       <div className="text-left">
                         <p className="text-sm font-medium text-slate-800">Preparing upload...</p>
-                        <p className="text-xs text-slate-500">Collecting your PDFs / ZIPs and validating workspace name</p>
+                        <p className="text-xs text-slate-500">Collecting your PDF and ZIP files and validating the workspace name</p>
                       </div>
                     </div>
                   )
@@ -10367,7 +9130,7 @@ const OCREvaluation = ({
                       <div className="flex items-center justify-between mb-1">
                         <span className="text-xs font-medium text-slate-600 flex items-center gap-1.5">
                           <HardDrive className="w-3.5 h-3.5 text-teal-600" />
-                          Overall upload
+                          Overall progress
                         </span>
                         <span className="text-xs text-slate-500"> {percent}%</span>
                       </div>
@@ -10396,7 +9159,7 @@ const OCREvaluation = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="flex items-center justify-center shrink-0">
-              <img src="/lovable-uploads/b5b0f5a8-9552-4635-8c44-d5e6f994179c.png" alt="scan" className="h-7 w-auto object-contain" />
+              <img src="/lovable-uploads/b5b0f5a8-9552-4635-8c44-d5e6f994179c.png" alt="AI-Levate" className="h-7 w-auto object-contain" />
             </div>
             <div>
               <h1 className="text-base sm:text-lg font-semibold text-gray-900">OCR Evaluation</h1>
@@ -10406,8 +9169,8 @@ const OCREvaluation = ({
 
           <div className="flex items-center gap-2 sm:gap-4">
             {/* Back to subjects pill — shown when launched from SubjectDashboard,
-                hidden in standalone mode and wherever no subject was picked */}
-            {onBack && !standaloneMode && !genericSubjectMode && (
+                hidden wherever the generic subject is used (no Evaluation) */}
+            {onBack && !isGenericSubject && (
               <button
                 className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-teal-700 border border-teal-300 rounded-full bg-teal-50 hover:bg-teal-100 transition-colors cursor-default"
               >
@@ -10425,8 +9188,47 @@ const OCREvaluation = ({
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="flex-1 overflow-y-auto p-4 sm:p-6">
+      {/* Below the header: the shared Cycle/Subjects/Workspaces nav (see
+          EvalNavSidebar.tsx) beside the main content area. "Workspaces" is
+          always the active item here since that is what this whole page is.
+          The Cycle tab and "Subjects" both lead back to the Subject
+          Dashboard's grid for this cycle - same destination, same gate
+          (onBack only exists when SubjectDashboard embedded this page; a bare
+          /ocr-evaluation Standalone Mode mount has no Year/Cycle/Subject
+          context to go back to, so both items are left out there entirely
+          rather than adding a new, undocumented way out of Standalone Mode). */}
+      <div className="flex flex-1 overflow-hidden">
+        <EvalNavSidebar
+          expanded={evalSidebarExpanded}
+          onToggleExpanded={toggleEvalSidebarExpanded}
+          active="workspaces"
+          // Landing here first shows the workspace list; the item only looks
+          // "selected" once a specific workspace has actually been opened.
+          workspaceOpened={!!selectedWorkspace}
+          // Plain "Cycle" link - goes to the Year/Cycle picker itself, so a
+          // different cycle can be picked. One level further back than the
+          // specific cycle tab below, which stays within this cycle.
+          onCycleListClick={onBackToCycles ? () => goBackToCycles() : undefined}
+          cycleTab={onBack && preselectedCycleName && preselectedYearName ? {
+            label: `${preselectedYearName} \u2013 ${preselectedCycleName}`,
+            onClick: () => void goBackToHome(),
+          } : undefined}
+          // The specific subject this page is scoped to - same label as the
+          // breadcrumb leaf and the "Subject" pill above the header. Selected
+          // (highlighted) while on its workspace list; once a workspace is
+          // opened, the highlight moves to that workspace item instead and
+          // this becomes a plain link back to the workspace list.
+          subjectTab={onBack && !isGenericSubject ? {
+            label: currentSubjectLabel,
+            onClick: () => void handleBackToWorkspaceList(),
+          } : undefined}
+          // Once a workspace is opened, its name replaces the literal word
+          // "Workspaces".
+          workspaceLabel={selectedWorkspace?.name}
+        />
+
+        {/* Main Content */}
+        <main className="flex-1 overflow-y-auto p-4 sm:p-6">
         {/* No max-width cap, matching SubjectDashboard's <main> - this page
             was centering its content in a narrower column, leaving large
             empty gutters on wide screens that the Subjects page didn't have. */}
@@ -10456,7 +9258,7 @@ const OCREvaluation = ({
                       </div>
                       <div>
                         <h2 className="text-lg font-semibold text-slate-800">Workspaces</h2>
-                        <p className="text-sm text-slate-500">Select or create a workspace to start </p>
+                        <p className="text-sm text-slate-500">Select a workspace or create a new one to get started.</p>
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
@@ -10471,8 +9273,8 @@ const OCREvaluation = ({
                             setNewWorkspaceFiles([])
                             setAddedFilesInfo(null)
                             setIsAdditionalUploadMode(false)
-                            // When standalone mode is ON, always default to the Generic subject
-                            if (localStorage.getItem('standalone_mode') === '1') {
+                            // Without Evaluation, always default to the Generic subject
+                            if (isGenericSubject) {
                               setSelectedSubject('generic')
                             }
                             setShowCreateWorkspaceDialog(true)
@@ -10514,7 +9316,7 @@ const OCREvaluation = ({
                               variant="destructive"
                               disabled={deletableCount === 0}
                               className="inline-flex items-center gap-1.5 bg-red-600 hover:bg-red-700 text-white disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap px-3"
-                              title={deletableCount === 0 ? 'No deletable workspaces selected' : `Delete ${deletableCount} workspace(s)`}
+                              title={deletableCount === 0 ? 'None of the selected workspaces can be deleted' : `Delete ${deletableCount} workspace${deletableCount === 1 ? '' : 's'}`}
                             >
                               <Trash2 className="w-4 h-4" />
                               Delete ({deletableCount})
@@ -10544,7 +9346,7 @@ const OCREvaluation = ({
                       >
                         {/* Selection Checkbox - Disabled only when candidates exist */}
                         <div className="absolute bottom-4 right-4"
-                          title={(workspace.candidateCount || 0) > 0 ? "This workspace cannot be deleted while scripts are associated with it" : ''}>
+                          title={(workspace.candidateCount || 0) > 0 ? "This workspace cannot be deleted while it contains answer scripts." : ''}>
                           <Checkbox
                             checked={selectedWorkspaceIds.has(workspace.id)}
                             onCheckedChange={(checked) => {
@@ -10561,8 +9363,8 @@ const OCREvaluation = ({
                           />
                         </div>
                         <div className="flex items-start justify-between mb-3">
-                          {/* The kind of answers the workspace holds is marked here, so the
-                              list shows it at a glance: images, audio or video. */}
+                          {/* Media type from list-workspace (mediaType), shown at a
+                              glance: 0 PDF, 1 audio, 2 video. */}
                           {workspaceKindOf(workspace.standardCount) === 'video' ? (
                             <div className="p-2 bg-rose-100 text-rose-600 rounded-lg group-hover:bg-rose-200" title="Video workspace">
                               <Video className="h-5 w-5" aria-label="Video workspace" />
@@ -10572,8 +9374,8 @@ const OCREvaluation = ({
                               <AudiotrackOutlinedIcon className="h-5 w-5" aria-label="Audio workspace" />
                             </div>
                           ) : (
-                            <div className="p-2 bg-teal-100 text-teal-600 rounded-lg group-hover:bg-teal-200" title="Image workspace">
-                              <FolderOpen className="h-5 w-5" />
+                            <div className="p-2 bg-teal-100 text-teal-600 rounded-lg group-hover:bg-teal-200" title="PDF workspace">
+                              <FileText className="h-5 w-5" aria-label="PDF workspace" />
                             </div>
                           )}
                           <span className={`text-xs px-2 py-1 rounded-full ${workspace.candidateCount === 0 ? 'bg-slate-100 text-slate-600' :
@@ -10597,7 +9399,7 @@ const OCREvaluation = ({
                           </span> */}
                           <span className="flex items-center gap-1">
                             <Users className="h-3.5 w-3.5" />
-                            {workspace.candidateCount} Candidate(s)
+                            {workspace.candidateCount} Candidate{workspace.candidateCount === 1 ? '' : 's'}
                           </span>
                         </div>
                       </div>
@@ -10609,18 +9411,21 @@ const OCREvaluation = ({
                       <FolderOpen className="h-12 w-12 text-slate-300 mx-auto mb-3" />
                       {questionsEmpty
                         ? <>
-                          <p className="text-slate-700 font-semibold text-base">No questions found. Please contact administrator.</p>
-                          <p className="text-slate-400 text-sm mt-1">No questions are configured for this subject yet.</p>
+                          <p className="text-slate-700 font-semibold text-base">No workspaces yet</p>
+                          <p className="text-slate-400 text-sm mt-1">Create a workspace with <span className="font-medium text-slate-500">Create New Workspace</span> to start.</p>
                         </>
                         : activeSubjectData && !activeSubjectData.guidelinepath
                           ? <>
                             <div className="bg-amber-50 border border-amber-200 rounded-lg p-6 max-w-md mx-auto">
                               <AlertTriangle className="h-10 w-10 text-amber-500 mx-auto mb-3" />
-                              <p className="text-amber-900 font-semibold text-base mb-1">Mark schema not uploaded. Please contact administrator.</p>
-                              <p className="text-amber-700 text-sm">The marking schema (guideline) is missing for this subject. Please contact your administrator to upload the required schema.</p>
+                              <p className="text-amber-900 font-semibold text-base mb-1">Marking scheme not uploaded</p>
+                              <p className="text-amber-700 text-sm">The marking scheme (guideline) for this subject is missing. Please contact your administrator to upload it.</p>
                             </div>
                           </>
-                          : <p className="text-slate-500">No workspaces found for this subject.</p>
+                          : <>
+                            <p className="text-slate-700 font-semibold text-base">No workspaces found</p>
+                            <p className="text-slate-400 text-sm mt-1">There are no workspaces for this subject yet.</p>
+                          </>
                       }
                     </div>
                   )}
@@ -10661,7 +9466,7 @@ const OCREvaluation = ({
                           ) : workspaceKindOf(selectedWorkspace.standardCount) === 'audio' ? (
                             <AudiotrackOutlinedIcon className="h-4 w-4 text-indigo-600" aria-label="Audio workspace" />
                           ) : (
-                            <FolderOpen className="h-4 w-4 text-teal-600" />
+                            <FileText className="h-4 w-4 text-teal-600" aria-label="PDF workspace" />
                           )}
                           <span className="text-sm font-medium text-slate-700">{selectedWorkspace.name}</span>
                         </div>
@@ -10673,14 +9478,14 @@ const OCREvaluation = ({
                            */}
                           <span className="flex items-center gap-1.5">
                             <Users className="h-4 w-4 text-slate-400" />
-                            {hasUploaded ? (selectedWorkspace?.candidateCount || 0) : 0} Candidate(s)
+                            {hasUploaded ? (selectedWorkspace?.candidateCount || 0) : 0} Candidate{(hasUploaded ? (selectedWorkspace?.candidateCount || 0) : 0) === 1 ? '' : 's'}
                           </span>
                         </div>
                       </div>
 
                       {/* Add Missing Files Button */}
                       <div className="flex items-center gap-3 flex-wrap">
-                        <p className="text-sm text-slate-500">The page refreshes in {pollCountdown} second{pollCountdown !== 1 ? 's' : ''}</p>
+                        <PollCountdownNotice store={pollCountdownStoreRef.current} />
                         {(() => {
                           if (isSuperAdmin) return null;
 
@@ -10727,7 +9532,7 @@ const OCREvaluation = ({
                                             return;
                                           }
                                           if (!selectedWorkspace) {
-                                            toast.error('Please select a workspace first')
+                                            toast.error('Select a workspace first.')
                                             return
                                           }
                                           // Open the same dialog Create Workspace uses so the
@@ -10757,7 +9562,7 @@ const OCREvaluation = ({
                                   </TooltipTrigger>
                                   {awaitingFirstScripts && (
                                     <TooltipContent side="top" className="text-xs py-1 px-2 bg-white text-slate-800 border border-slate-200 rounded-md shadow-sm z-50">
-                                      Scripts are still being uploaded, please wait
+                                      Answer scripts are still uploading. Please wait.
                                     </TooltipContent>
                                   )}
                                   {isUserCodeMismatch(selectedWorkspace?.userCode) && !awaitingFirstScripts && (
@@ -10767,17 +9572,17 @@ const OCREvaluation = ({
                                   )}
                                   {additionalUploadCooldown && !awaitingFirstScripts && !isUserCodeMismatch(selectedWorkspace?.userCode) && (
                                     <TooltipContent side="top" className="text-xs py-1 px-2 bg-white text-slate-800 border border-slate-200 rounded-md shadow-sm z-50">
-                                      Scripts are in process, please wait a few minutes
+                                      Answer scripts are being processed. Please wait a few minutes.
                                     </TooltipContent>
                                   )}
                                   {hasIncompleteScripts && !isUserCodeMismatch(selectedWorkspace?.userCode) && !additionalUploadCooldown && (
                                     <TooltipContent side="top" className="text-xs py-1 px-2 bg-white text-slate-800 border border-slate-200 rounded-md shadow-sm z-50">
-                                      Script in progress, please wait
+                                      Some answer scripts are still in progress. Please wait.
                                     </TooltipContent>
                                   )}
                                   {uploadApiResponseCooldown && !isUserCodeMismatch(selectedWorkspace?.userCode) && !additionalUploadCooldown && !hasIncompleteScripts && (
                                     <TooltipContent side="top" className="text-xs py-1 px-2 bg-white text-slate-800 border border-slate-200 rounded-md shadow-sm z-50">
-                                      Please wait, script is in progress
+                                      Answer scripts are being processed. Please wait.
                                     </TooltipContent>
                                   )}
                                 </Tooltip>
@@ -10894,7 +9699,7 @@ const OCREvaluation = ({
                       <div>
                         <p className="text-xs text-slate-500">
                           {effectiveWorkflowStages.segmentation && effectiveWorkflowStages.indexing
-                            ? 'Segmentation Indexing'
+                            ? 'Segmentation & Indexing'
                             : effectiveWorkflowStages.segmentation
                               ? 'Segmentation'
                               : 'Indexing'}
@@ -10943,8 +9748,8 @@ const OCREvaluation = ({
                 <Card className="border-2 border-slate-100 bg-white">
                   <CardContent className="p-12 flex items-center justify-center">
                     <div className="text-center">
-                      <div className="text-2xl font-semibold text-slate-700">Candidate answer scripts getting uploaded.</div>
-                      <div className="mt-2 text-sm text-slate-500">System is loading scripts to start evaluation sequentially.</div>
+                      <div className="text-2xl font-semibold text-slate-700">Candidate answer scripts are being uploaded</div>
+                      <div className="mt-2 text-sm text-slate-500">The system is loading the scripts and will start evaluating them in sequence.</div>
                     </div>
                   </CardContent>
                 </Card>
@@ -10992,82 +9797,66 @@ const OCREvaluation = ({
 
                         {/* Status Filter — hidden for Segmentation-only workspaces and for
                             every Standalone Mode workspace. */}
-                        <select
-                          value={statusFilter}
-                          onChange={(e) => setStatusFilter(e.target.value as "all" | PhaseStatus)}
-                          className={`h-10 px-3 py-2 text-sm border border-slate-200 rounded-md bg-white focus:border-teal-300 focus:ring-1 focus:ring-teal-200 focus:outline-none ${hideStatusFilter ? 'hidden' : ''}`}
-                        >
-                          <option value="all">All Status</option>
-                          <option value="completed">Completed</option>
-                          <option value="in-progress">In Progress</option>
-                          <option value="approved">Approved</option>
-                          {(effectiveWorkflowStages.segmentation || effectiveWorkflowStages.indexing) && (
-                            <option value="yet-to-segmentation">Yet to Indexing</option>
-                          )}
-                          {effectiveWorkflowStages.ocr && (
-                            <option value="yet-to-ocr">Yet to OCR</option>
-                          )}
-                          {effectiveWorkflowStages.evaluation && (
-                            <option value="yet-to-evaluation">Yet to Evaluate</option>
-                          )}
-                        </select>
+                        {!hideStatusFilter && (
+                          <Select value={statusFilter} onValueChange={(value) => setStatusFilter(value as "all" | PhaseStatus)}>
+                            <SelectTrigger
+                              aria-label="Filter by status"
+                              className="h-10 w-full sm:w-[170px] justify-start gap-2 [&>svg:last-child]:ml-auto border-slate-200 bg-white text-slate-700 focus:ring-1 focus:ring-teal-200 focus:ring-offset-0"
+                            >
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="all" className="focus:bg-teal-50 focus:text-teal-800">All Statuses</SelectItem>
+                              <SelectItem value="completed" className="focus:bg-teal-50 focus:text-teal-800">Completed</SelectItem>
+                              <SelectItem value="in-progress" className="focus:bg-teal-50 focus:text-teal-800">In Progress</SelectItem>
+                              <SelectItem value="approved" className="focus:bg-teal-50 focus:text-teal-800">Approved</SelectItem>
+                              {(effectiveWorkflowStages.segmentation || effectiveWorkflowStages.indexing) && (
+                                <SelectItem value="yet-to-segmentation" className="focus:bg-teal-50 focus:text-teal-800">Yet to Segment</SelectItem>
+                              )}
+                              {effectiveWorkflowStages.ocr && (
+                                <SelectItem value="yet-to-ocr" className="focus:bg-teal-50 focus:text-teal-800">Yet to OCR</SelectItem>
+                              )}
+                              {effectiveWorkflowStages.evaluation && (
+                                <SelectItem value="yet-to-evaluation" className="focus:bg-teal-50 focus:text-teal-800">Yet to Evaluate</SelectItem>
+                              )}
+                              {effectiveWorkflowStages.evaluation && (
+                                <SelectItem value="stopped" className="focus:bg-teal-50 focus:text-teal-800">Stopped</SelectItem>
+                              )}
+                            </SelectContent>
+                          </Select>
+                        )}
 
-                        {/* Marks Sort — only meaningful once Evaluation is a stage;
-                            "None" leaves the table in its normal (unsorted) order. */}
+                        {/* Sort by Marks — only meaningful once Evaluation is a stage;
+                            "Default order" leaves the table in its normal (unsorted) order. */}
                         {effectiveWorkflowStages.evaluation && (
-                          <select
-                            value={marksSortOrder}
-                            onChange={(e) => setMarksSortOrder(e.target.value as "none" | "asc" | "desc")}
-                            className="h-10 px-3 py-2 text-sm border border-slate-200 rounded-md bg-white focus:border-teal-300 focus:ring-1 focus:ring-teal-200 focus:outline-none"
-                            title="Sort by marks"
-                          >
-                            <option value="none">Sort by Marks: None</option>
-                            <option value="asc">Marks: Ascending</option>
-                            <option value="desc">Marks: Descending</option>
-                          </select>
+                          <Select value={marksSortOrder} onValueChange={(value) => setMarksSortOrder(value as "none" | "asc" | "desc")}>
+                            <SelectTrigger
+                              aria-label="Sort by marks"
+                              title="Sort candidates by evaluation marks"
+                              className="h-10 w-full sm:w-[210px] justify-start gap-2 [&>svg:last-child]:ml-auto border-slate-200 bg-white text-slate-700 focus:ring-1 focus:ring-teal-200 focus:ring-offset-0"
+                            >
+                              <ArrowUpDown className="h-4 w-4 shrink-0 text-slate-400" />
+                              {/* The closed control names what it does until a sort is picked. */}
+                              <SelectValue>
+                                {marksSortOrder === 'asc'
+                                  ? 'Marks: Low to High'
+                                  : marksSortOrder === 'desc'
+                                    ? 'Marks: High to Low'
+                                    : 'Sort by Marks'}
+                              </SelectValue>
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="none" className="focus:bg-teal-50 focus:text-teal-800">Default Order</SelectItem>
+                              <SelectItem value="asc" className="focus:bg-teal-50 focus:text-teal-800">Marks: Low to High</SelectItem>
+                              <SelectItem value="desc" className="focus:bg-teal-50 focus:text-teal-800">Marks: High to Low</SelectItem>
+                            </SelectContent>
+                          </Select>
                         )}
                       </div>
                     </div>
 
                     {/* Filtered Results */}
                     {(() => {
-                      const filteredCandidates = candidates.filter(candidate => {
-                        // Search filter
-                        const matchesSearch = candidate.candidateName.toLowerCase().includes(searchQuery.toLowerCase())
-
-                        // Status filter
-                        let matchesStatus = statusFilter === "all"
-                        if (!matchesStatus) {
-                          if (phaseFilter === "all") {
-                            matchesStatus = candidate.phase1 === statusFilter || candidate.phase2 === statusFilter || candidate.phase3 === statusFilter
-                          } else if (phaseFilter === "phase1") {
-                            matchesStatus = candidate.phase1 === statusFilter
-                          } else if (phaseFilter === "phase2") {
-                            matchesStatus = candidate.phase2 === statusFilter
-                          } else if (phaseFilter === "phase3") {
-                            matchesStatus = candidate.phase3 === statusFilter
-                          }
-                        }
-
-                        return matchesSearch && matchesStatus
-                      })
-
-                      // Marks sort — "none" leaves filteredCandidates in its normal
-                      // order. Candidates with no score yet always sink to the end,
-                      // in either direction, rather than competing with a real value.
-                      if (marksSortOrder !== 'none') {
-                        filteredCandidates.sort((a, b) => {
-                          const aHas = typeof a.evaluationMarks === 'number'
-                          const bHas = typeof b.evaluationMarks === 'number'
-                          if (aHas && !bHas) return -1
-                          if (!aHas && bHas) return 1
-                          if (!aHas && !bHas) return 0
-                          return marksSortOrder === 'asc'
-                            ? (a.evaluationMarks as number) - (b.evaluationMarks as number)
-                            : (b.evaluationMarks as number) - (a.evaluationMarks as number)
-                        })
-                      }
-
                       // Helper predicates based on backend raw statuses:
                       const getRawMarking = (candidate: CandidateData) => Number((candidate as any).rawMarkingStatus ?? (candidate as any).markingstatus ?? 0)
                       const getRawSegmentation = (candidate: CandidateData) => Number((candidate as any).rawSegmentationStatus ?? (candidate as any).segmentationstatus ?? 0)
@@ -11155,11 +9944,6 @@ const OCREvaluation = ({
 
                       const hasEvaluatedSelected = selectedEvaluated.length > 0
 
-                      // Unique folder count based on candidate categories (folder names)
-                      const filteredFolderCount = new Set(
-                        filteredCandidates.map(c => c.category || "Uncategorized")
-                      ).size
-
                       // Handle select all
                       const handleSelectAll = (checked: boolean) => {
                         if (checked) {
@@ -11170,21 +9954,11 @@ const OCREvaluation = ({
                         }
                       }
 
-                      // Handle individual select
-                      const handleSelectCandidate = (id: string, checked: boolean) => {
-                        const c = candidates.find(cc => String(cc.id) === String(id))
-                        if (!c) return
-                        const newSelected = new Set(selectedCandidates)
-                        if (checked) newSelected.add(id)
-                        else newSelected.delete(id)
-                        setSelectedCandidates(newSelected)
-                      }
-
                       // Handle download - creates and downloads CSV file
                       const handleDownload = (type: "selected" | "all") => {
                         const toDownload = type === "selected" ? selectedDownloadable : downloadableCandidates
                         if (toDownload.length === 0) {
-                          toast.error("No approved candidates available for download")
+                          toast.error("No approved candidates are available to download.")
                           return
                         }
 
@@ -11230,7 +10004,7 @@ const OCREvaluation = ({
                         document.body.removeChild(link)
                         URL.revokeObjectURL(url)
 
-                        toast.success(`Downloaded ${toDownload.length} candidate${toDownload.length > 1 ? 's' : ''} data`)
+                        toast.success(`Downloaded data for ${toDownload.length} candidate${toDownload.length > 1 ? 's' : ''}`)
 
                         // Clear selection after successful download
                         if (type === 'selected') {
@@ -11248,7 +10022,7 @@ const OCREvaluation = ({
                             <div className="text-sm text-slate-500">
                               {selectedWorkspace?.uploadedFolders && selectedWorkspace.uploadedFolders.length > 0 ? (
                                 <>
-                                  Showing {filteredFolderCount} folder{filteredFolderCount !== 1 ? 's' : ''} of {candidates.length} candidate(s)
+                                  Showing {filteredFolderCount} folder{filteredFolderCount !== 1 ? 's' : ''} of {candidates.length} candidate{candidates.length !== 1 ? 's' : ''}
                                 </>
                               ) : (
                                 <>Showing {candidates.length} candidate{candidates.length !== 1 ? 's' : ''}</>
@@ -11299,7 +10073,7 @@ const OCREvaluation = ({
                                         <TooltipContent side="top" className="text-xs py-1.5 px-2">
                                           <div className="flex items-center gap-2">
                                             <AlertCircle className="h-4 w-4 text-amber-500" />
-                                            <span>Please select at least one candidate to delete.</span>
+                                            <span>Select at least one candidate to delete.</span>
                                           </div>
                                         </TooltipContent>
                                       )}
@@ -11330,7 +10104,7 @@ const OCREvaluation = ({
                                 const downloadDisabled = !allDownloadable;
                                 const tooltipMsg = !hasSelection
                                   ? 'Select at least one candidate to download.'
-                                  : 'Download is enabled only when segmentation, OCR, and marking statuses are Completed or Approved for all selected candidates.';
+                                  : 'Download is available only when the Segmentation, OCR, and Evaluation statuses of all selected candidates are Completed or Approved.';
 
                                 const button = (
                                   <Button
@@ -11343,7 +10117,7 @@ const OCREvaluation = ({
                                       setDownloadExportLoading(true)
                                       try {
                                         const workspaceid = Number(selectedWorkspace?.id || sessionStorage.getItem('workspaceid') || 0)
-                                        const custcode = 'ICME'
+                                        const custcode = CUST_CODE
                                         const orgcode = sessionStorage.getItem('orgCode') || sessionStorage.getItem('orgcode') || sessionStorage.getItem('org') || sessionStorage.getItem('orgCode') || 'ICME01'
                                         const subjectcode = resolveSubjectCode() || selectedSubject || 'S1'
 
@@ -11360,7 +10134,11 @@ const OCREvaluation = ({
                                         const MAX_PAGES = 200 // safety net, not an expected real page count
                                         while (pageNumber < MAX_PAGES) {
                                           const res = await axios.get(url, {
-                                            params: { OrgCode: orgcode, CustCode: custcode, SubjectCode: subjectcode, WorkspaceId: workspaceid, PageNumber: pageNumber },
+                                            params: {
+                                              OrgCode: orgcode, CustCode: custcode, SubjectCode: subjectcode, WorkspaceId: workspaceid, PageNumber: pageNumber,
+                                              YearCode: sessionStorage.getItem('yearcode') || sessionStorage.getItem('yearCode') || '',
+                                              CycleCode: sessionStorage.getItem('cyclecode') || sessionStorage.getItem('cycleCode') || '',
+                                            },
                                           })
                                           const pageRecords: any[] = Array.isArray(res?.data?.data) ? res.data.data : []
                                           if (pageRecords.length === 0) break
@@ -11372,7 +10150,7 @@ const OCREvaluation = ({
                                         }
 
                                         if (allRecords.length === 0) {
-                                          toast.error('No data available to export')
+                                          toast.error('No data is available to export.')
                                           return
                                         }
 
@@ -11387,7 +10165,7 @@ const OCREvaluation = ({
                                         const records = allRecords.filter(r => regFilter.has(String(r.registrationnumber ?? '').trim()))
 
                                         if (records.length === 0) {
-                                          toast.error('No data available to export')
+                                          toast.error('No data is available to export.')
                                           return
                                         }
 
@@ -11530,7 +10308,7 @@ const OCREvaluation = ({
                                           // indexingdata is null but OCR has already run).
                                           Object.entries(ocrByQuestion).forEach(([qid, imagesForQuestion]) => {
                                             if (!imagesForQuestion || typeof imagesForQuestion !== 'object') return
-                                            Object.keys(imagesForQuestion).forEach((imagePath) => {
+                                            Object.keys(ocrQuestionPages(imagesForQuestion)).forEach((imagePath) => {
                                               const p = String(imagePath ?? '').trim()
                                               if (!p || taggedImages.has(p)) return
                                               pageRows.push({ image: p, qid: String(qid) })
@@ -11567,6 +10345,7 @@ const OCREvaluation = ({
                                           })
                                         })
 
+                                        const ExcelJS = await loadExcelJS()
                                         const wb = new ExcelJS.Workbook()
                                         // Sheets are only added when there's actual data for them, so a
                                         // candidate with no evaluation yet (or none tagged for indexing/OCR)
@@ -11696,7 +10475,7 @@ const OCREvaluation = ({
                                         }
 
                                         if (rows1.length <= 1 && rows2.length <= 1 && rows3.length <= 1) {
-                                          toast.error('No data available to export')
+                                          toast.error('No data is available to export.')
                                           return
                                         }
 
@@ -11708,14 +10487,14 @@ const OCREvaluation = ({
                                         saveAs(blob, `${subCode}_${workspaceName}.xlsx`)
 
                                         if (ids.length > 0) {
-                                          toast.success(`Downloaded ${ids.length} candidate${ids.length > 1 ? 's' : ''} data`)
+                                          toast.success(`Downloaded data for ${ids.length} candidate${ids.length > 1 ? 's' : ''}`)
                                         } else {
                                           toast.success('Downloaded all candidate data')
                                         }
                                         setSelectedCandidates(new Set())
                                       } catch (err) {
                                         console.error('No evaluation data available to export', err)
-                                        toast.error('No evaluation data available to export')
+                                        toast.error('No evaluation data is available to export.')
                                       } finally {
                                         setDownloadExportLoading(false)
                                       }
@@ -11736,7 +10515,7 @@ const OCREvaluation = ({
                                         </span>
                                       </TooltipTrigger>
                                       <TooltipContent side="top" className="text-xs py-1.5 px-2 bg-white border border-slate-200 rounded-md shadow-sm z-50">
-                                        Download
+                                        Download data for the selected candidates
                                       </TooltipContent>
                                     </Tooltip>
                                   </TooltipProvider>
@@ -11824,15 +10603,17 @@ const OCREvaluation = ({
                                       className="data-[state=checked]:bg-teal-600 data-[state=checked]:border-teal-600"
                                     />
                                   </TableHead>
-                                  <TableHead className="font-semibold text-slate-700 py-3 sm:py-4 text-xs sm:text-sm text-center">Candidate Number(s)</TableHead>
+                                  <TableHead className="font-semibold text-slate-700 py-3 sm:py-4 text-xs sm:text-sm text-center">Candidate Number</TableHead>
+                                  {/* Shown for every workspace kind and workflow except Evaluation
+                                      only, which uploads no files; see CandidateFileCells. */}
+                                  {showCandidateFileColumns && (
+                                    <>
+                                      <TableHead className="font-semibold text-slate-700 py-3 sm:py-4 text-xs sm:text-sm text-center whitespace-nowrap">File Type</TableHead>
+                                      <TableHead className="font-semibold text-slate-700 py-3 sm:py-4 text-xs sm:text-sm text-center whitespace-nowrap">Count</TableHead>
+                                    </>
+                                  )}
                                   {(effectiveWorkflowStages.segmentation || effectiveWorkflowStages.indexing) && (
                                     <TableHead className="font-semibold text-slate-700 py-3 sm:py-4 text-xs sm:text-sm whitespace-nowrap text-center">{segmentationLabel}</TableHead>
-                                  )}
-                                  {isVideoCandidateTable && (
-                                    <>
-                                      <TableHead className="font-semibold text-slate-700 py-3 sm:py-4 text-xs sm:text-sm text-center whitespace-nowrap">File type</TableHead>
-                                      <TableHead className="font-semibold text-slate-700 py-3 sm:py-4 text-xs sm:text-sm text-center whitespace-nowrap">Length</TableHead>
-                                    </>
                                   )}
                                   {effectiveWorkflowStages.ocr && (
                                     <TableHead className="font-semibold text-slate-700 py-3 sm:py-4 text-xs sm:text-sm text-center">OCR</TableHead>
@@ -11848,198 +10629,23 @@ const OCREvaluation = ({
                               <TableBody>
                                 {filteredCandidates.length === 0 ? (
                                   <TableRow>
-                                    <TableCell colSpan={6} className="text-center py-8 text-slate-500">
-                                      No candidates found matching your filters
+                                    <TableCell colSpan={candidateTableColSpan} className="text-center py-8 text-slate-500">
+                                      {candidates.length === 0
+                                        ? 'No candidates found'
+                                        : 'No candidates match your search or filters.'}
                                     </TableCell>
                                   </TableRow>
                                 ) : selectedWorkspace?.uploadedFolders && selectedWorkspace.uploadedFolders.length > 0 ? (
                                   // Group candidates by actual folder category when folders exist
                                   (() => {
-                                    const candidatesWithCategory = filteredCandidates.filter(c => c.category && String(c.category).trim() !== '')
-                                    const candidatesWithoutCategory = filteredCandidates.filter(c => !c.category || String(c.category).trim() === '')
+                                    const { candidatesWithCategory, candidatesWithoutCategory, groupedCandidates } = candidateFolderGroups
 
                                     // If no candidates have a category, fall back to flat list rendering
                                     if (candidatesWithCategory.length === 0) {
                                       return filteredCandidates.map((candidate) => (
-                                        <TableRow
-                                          key={candidate.id}
-                                          className={`border-b border-slate-100 last:border-b-0 ${selectedCandidates.has(candidate.id) ? 'bg-teal-50/50' : ''
-                                            }`}
-                                        >
-                                          <TableCell className="py-3 sm:py-4">
-                                            <TooltipProvider>
-                                              <Tooltip>
-                                                <TooltipTrigger asChild>
-                                                  <div className={`inline-block ${!isSelectable(candidate) ? 'cursor-not-allowed' : ''}`}>
-                                                    <Checkbox
-                                                      checked={selectedCandidates.has(candidate.id)}
-                                                      onCheckedChange={(checked) => { if (!isSelectable(candidate)) return; handleSelectCandidate(candidate.id, checked as boolean) }}
-                                                      disabled={!isSelectable(candidate)}
-                                                      className={`data-[state=checked]:bg-teal-600 data-[state=checked]:border-teal-600 ${!isSelectable(candidate) ? 'opacity-50 pointer-events-none' : ''}`}
-                                                    />
-                                                  </div>
-                                                </TooltipTrigger>
-                                                {!isSelectable(candidate) && (
-                                                  <TooltipContent side="bottom" className="text-xs py-1 px-2 bg-white border border-slate-200 rounded-md shadow-sm z-50">
-                                                    This workspace belongs to another user
-                                                  </TooltipContent>
-                                                )}
-                                              </Tooltip>
-                                            </TooltipProvider>
-                                          </TableCell>
-                                          <TableCell className="py-3 sm:py-4 text-center">
-                                            <button
-                                              onClick={isCandidateInfoEnabled ? () => openCandidateDetails(candidate) : undefined}
-                                              disabled={!isCandidateInfoEnabled}
-                                              className={`text-center text-xs sm:text-sm ${isCandidateInfoEnabled ? 'font-medium text-teal-700 hover:text-teal-800 hover:underline cursor-pointer' : 'font-medium text-slate-700 cursor-default'}`}
-                                            >
-                                              {candidate.candidateName}
-                                            </button>
-                                          </TableCell>
-                                          {(effectiveWorkflowStages.segmentation || effectiveWorkflowStages.indexing) && (
-                                            <TableCell className="py-3 sm:py-4 text-center">
-                                              <div className="flex items-center justify-center gap-2">
-                                                <StatusBadge
-                                                  status={candidate.phase1}
-                                                  clickable={candidate.phase1 === "completed" || candidate.phase1 === "pending" || candidate.phase1 === "approved"}
-                                                  afterLabel={(() => {
-                                                    const isRev = Number((candidate as any).isReview ?? 0) === 1;
-                                                    const isNoq = Number((candidate as any).noqMarker ?? 0) === 1;
-                                                    const isMultiq = Number((candidate as any).multiqMarker ?? 0) === 1;
-                                                    const isEligiblePhase = candidate.phase1 === 'completed' || candidate.phase1 === 'pending' || candidate.phase1 === 'approved';
-                                                    if (!isEligiblePhase || (!isRev && !isNoq && !isMultiq)) return undefined;
-                                                    return (
-                                                      <div className="flex items-center gap-1 ml-1">
-                                                        {isRev && <span className="inline-block w-0 h-0 border-l-[5px] border-l-transparent border-r-[5px] border-r-transparent border-t-[8px] border-t-red-500" title="Review Required" />}
-                                                        {isNoq && <span title="No Question Marker" className="flex items-center"><HelpCircle className="w-3.5 h-3.5 text-orange-500 font-bold" /></span>}
-                                                        {isMultiq && <span title="Multi Question Marker" className="flex items-center"><Combine className="w-3.5 h-3.5 text-indigo-500" /></span>}
-                                                      </div>
-                                                    );
-                                                  })()}
-                                                  onClick={() => handleOpenPhase1Review(candidate)}
-                                                />
-                                              </div>
-                                            </TableCell>
-                                          )}
-                                          {isVideoCandidateTable && (
-                                            <>
-                                              <TableCell className="py-3 sm:py-4 text-center">
-                                                <span className="text-xs sm:text-sm text-slate-700 truncate block max-w-[160px] mx-auto" title={candidate.videoFileName}>
-                                                  {candidate.videoFileName || '—'}
-                                                </span>
-                                              </TableCell>
-                                              <TableCell className="py-3 sm:py-4 text-center">
-                                                <span className="text-xs sm:text-sm text-slate-600">
-                                                  {typeof candidate.videoDurationSec === 'number' ? formatRecordingClock(Math.floor(candidate.videoDurationSec)) : '—'}
-                                                </span>
-                                              </TableCell>
-                                            </>
-                                          )}
-                                          {effectiveWorkflowStages.ocr && (
-                                            <TableCell className="py-3 sm:py-4 text-center">
-                                              <div className="flex items-center justify-center gap-2">
-                                                {Number((candidate as any).noqMarker ?? 0) === 1 ? (
-                                                  <StatusBadge
-                                                    status="stopped"
-                                                    clickable={false}
-                                                  />
-                                                ) : (
-                                                  <StatusBadge
-                                                    status={candidate.phase2}
-                                                    clickable={candidate.phase2 === "completed" || candidate.phase2 === "pending" || candidate.phase2 === "approved"}
-                                                    onClick={() => handleOpenOcrReview(candidate)}
-                                                  />
-                                                )}
-                                                {(['completed', 'approved', 'pending'] as string[]).includes(candidate.phase2) && candidate.standardsMet && apiConfig?.ocrConfig?.StandardsMetCount !== false ? (() => {
-                                                  const met = Number(candidate.standardsMet?.met ?? 0)
-                                                  const rawTotal = Number(candidate.standardsMet?.total ?? 0)
-                                                  const total = rawTotal
-                                                  const text = `${met}/${total}`
-                                                  return (
-                                                    <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] sm:text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
-                                                      {text}
-                                                    </span>
-                                                  )
-                                                })() : null}
-                                                {(candidate as any).rawOcrStatus === 4 && Number((candidate as any).noqMarker ?? 0) !== 1 && (
-                                                  <button
-                                                    onClick={() => handleRunOcr(candidate)}
-                                                    disabled={runningOcrCandidates.has(candidate.id)}
-                                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-600 border border-blue-300 hover:bg-blue-200 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                                                    title="OCR status stopped. Click to re-run OCR."
-                                                  >
-                                                    {runningOcrCandidates.has(candidate.id) ? <Loader2 className="w-3 h-3 animate-spin" /> : <RotateCcw className="w-3 h-3" />}
-                                                    {runningOcrCandidates.has(candidate.id) ? 'Running...' : 'Rerun'}
-                                                  </button>
-                                                )}
-                                              </div>
-                                            </TableCell>
-                                          )}
-                                          {effectiveWorkflowStages.evaluation && (
-                                            <TableCell className="py-3 sm:py-4 text-center">
-                                              <div className="flex items-center justify-center gap-2 flex-wrap">
-                                                {Number((candidate as any).noqMarker ?? 0) === 1 ? (
-                                                  <StatusBadge
-                                                    status="stopped"
-                                                    clickable={false}
-                                                  />
-                                                ) : (
-                                                  <StatusBadge
-                                                    status={candidate.phase3}
-                                                    clickable={candidate.phase3 === "completed" || candidate.phase3 === "pending" || candidate.phase3 === "approved"}
-                                                    onClick={() => handleOpenEvaluationReview(candidate)}
-                                                  />
-                                                )}
-                                                {isCandidateStalled(candidate) && candidate.phase3 === 'in-progress' && Number((candidate as any).noqMarker ?? 0) !== 1 && (
-                                                  <button
-                                                    onClick={() => handleRestartEvaluation(candidate)}
-                                                    disabled={restartingCandidates.has(candidate.id)}
-                                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-orange-50 text-orange-700 border border-orange-300 hover:bg-orange-100 transition-colors disabled:opacity-50"
-                                                    title="Stalled 30+ min. Click to restart."
-                                                  >
-                                                    {restartingCandidates.has(candidate.id) ? <Loader2 className="w-3 h-3 animate-spin" /> : <RotateCcw className="w-3 h-3" />}
-                                                    {restartingCandidates.has(candidate.id) ? 'Restarting...' : 'Stalled'}
-                                                  </button>
-                                                )}
-                                                {(candidate as any).rawMarkingStatus === 4 && Number((candidate as any).noqMarker ?? 0) !== 1 && (
-                                                  <button
-                                                    onClick={() => handleRunEvaluation(candidate)}
-                                                    disabled={runningEvalCandidates.has(candidate.id)}
-                                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-600 border border-blue-300 hover:bg-blue-200 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                                                    title="Evaluation stopped. Click to re-run evaluation."
-                                                  >
-                                                    {runningEvalCandidates.has(candidate.id) ? <Loader2 className="w-3 h-3 animate-spin" /> : <RotateCcw className="w-3 h-3" />}
-                                                    {runningEvalCandidates.has(candidate.id) ? 'Running...' : 'Rerun'}
-                                                  </button>
-                                                )}
-                                                {candidate.evaluationMarks !== undefined && Number((candidate as any).noqMarker ?? 0) !== 1 ? (
-                                                  <button
-                                                    onClick={() => handleOpenEvaluationReview(candidate)}
-                                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer ${getEvaluationScoreChipClasses(candidate.evaluationMarks, candidate.maxMarks, getPassMarkThresholdFor(candidate))}`}
-                                                  >
-                                                    {candidate.evaluationMarks}/{candidate.maxMarks || 100}
-                                                  </button>
-                                                ) : null}
-                                              </div>
-                                            </TableCell>
-                                          )}
-                                          {/* Paired with the Quick Approve header: both hide together so the
-                                              column count stays aligned. */}
-                                          {!hideQuickApproveColumn && (
-                                            <TableCell className="py-3 sm:py-4 text-center">
-                                            {renderQuickApproveToggle(candidate)}
-                                            </TableCell>
-                                          )}
-                                        </TableRow>
+                                        <CandidateRow key={candidate.id} layout="inFolders" {...candidateRowPropsOf(candidate)} />
                                       ))
                                     }
-
-                                    const groupedCandidates = candidatesWithCategory.reduce((acc, candidate) => {
-                                      const category = String(candidate.category)
-                                      if (!acc[category]) acc[category] = []
-                                      acc[category].push(candidate)
-                                      return acc
-                                    }, {} as Record<string, CandidateData[]>)
 
                                     const rows: React.ReactNode[] = []
 
@@ -12073,7 +10679,7 @@ const OCREvaluation = ({
                                             })
                                           }}
                                         >
-                                          <TableCell colSpan={6} className="py-2.5 px-4">
+                                          <TableCell colSpan={candidateTableColSpan} className="py-2.5 px-4">
                                             <div className="flex items-center gap-3">
                                               <div className={`p-1 rounded ${isExpanded ? 'bg-slate-200' : 'bg-slate-100'}`}>
                                                 {isExpanded ? (
@@ -12111,176 +10717,7 @@ const OCREvaluation = ({
                                       if (isExpanded) {
                                         categoryCandidates.forEach((candidate) => {
                                           rows.push(
-                                            <TableRow
-                                              key={candidate.id}
-                                              className={`border-b border-slate-100 last:border-b-0 ${selectedCandidates.has(candidate.id) ? 'bg-teal-50/50' : ''
-                                                }`}
-                                            >
-                                              <TableCell className="py-3 sm:py-4 pl-6">
-                                                <TooltipProvider>
-                                                  <Tooltip>
-                                                    <TooltipTrigger asChild>
-                                                      <div className={`inline-block ${!isSelectable(candidate) ? 'cursor-not-allowed' : ''}`}>
-                                                        <Checkbox
-                                                          checked={selectedCandidates.has(candidate.id)}
-                                                          onCheckedChange={(checked) => { if (!isSelectable(candidate)) return; handleSelectCandidate(candidate.id, checked as boolean) }}
-                                                          disabled={!isSelectable(candidate)}
-                                                          className={`data-[state=checked]:bg-teal-600 data-[state=checked]:border-teal-600 ${!isSelectable(candidate) ? 'opacity-50 pointer-events-none' : ''}`}
-                                                        />
-                                                      </div>
-                                                    </TooltipTrigger>
-                                                    {!isSelectable(candidate) && (
-                                                      <TooltipContent side="bottom" className="text-xs py-1 px-2 bg-white border border-slate-200 rounded-md shadow-sm z-50">
-                                                        This workspace belongs to another user
-                                                      </TooltipContent>
-                                                    )}
-                                                  </Tooltip>
-                                                </TooltipProvider>
-                                              </TableCell>
-                                              <TableCell className="py-3 sm:py-4 text-center">
-                                                <button
-                                                  onClick={isCandidateInfoEnabled ? () => openCandidateDetails(candidate) : undefined}
-                                                  disabled={!isCandidateInfoEnabled}
-                                                  className={`text-center text-xs sm:text-sm ${isCandidateInfoEnabled ? 'font-medium text-teal-700 hover:text-teal-800 hover:underline cursor-pointer' : 'font-medium text-slate-700 cursor-default'}`}
-                                                >
-                                                  {candidate.candidateName}
-                                                </button>
-                                              </TableCell>
-                                              {(effectiveWorkflowStages.segmentation || effectiveWorkflowStages.indexing) && (
-                                                <TableCell className="py-3 sm:py-4 text-center">
-                                                  <div className="flex items-center justify-center gap-2">
-                                                    <StatusBadge
-                                                      status={candidate.phase1}
-                                                      clickable={candidate.phase1 === "completed" || candidate.phase1 === "pending" || candidate.phase1 === "approved"}
-                                                      afterLabel={(() => {
-                                                        const isRev = Number((candidate as any).isReview ?? 0) === 1;
-                                                        const isNoq = Number((candidate as any).noqMarker ?? 0) === 1;
-                                                        const isMultiq = Number((candidate as any).multiqMarker ?? 0) === 1;
-                                                        const isEligiblePhase = candidate.phase1 === 'completed' || candidate.phase1 === 'pending' || candidate.phase1 === 'approved';
-                                                        if (!isEligiblePhase || (!isRev && !isNoq && !isMultiq)) return undefined;
-                                                        return (
-                                                          <div className="flex items-center gap-1 ml-1">
-                                                            {isRev && <span className="inline-block w-0 h-0 border-l-[5px] border-l-transparent border-r-[5px] border-r-transparent border-t-[8px] border-t-red-500" title="Review Required" />}
-                                                            {isNoq && <span title="No Question Marker" className="flex items-center"><HelpCircle className="w-3.5 h-3.5 text-orange-500 font-bold" /></span>}
-                                                            {isMultiq && <span title="Multi Question Marker" className="flex items-center"><Combine className="w-3.5 h-3.5 text-indigo-500" /></span>}
-                                                          </div>
-                                                        );
-                                                      })()}
-                                                      onClick={() => handleOpenPhase1Review(candidate)}
-                                                    />
-                                                  </div>
-                                                </TableCell>
-                                              )}
-                                              {isVideoCandidateTable && (
-                                                <>
-                                                  <TableCell className="py-3 sm:py-4 text-center">
-                                                    <span className="text-xs sm:text-sm text-slate-700 truncate block max-w-[160px] mx-auto" title={candidate.videoFileName}>
-                                                      {candidate.videoFileName || '—'}
-                                                    </span>
-                                                  </TableCell>
-                                                  <TableCell className="py-3 sm:py-4 text-center">
-                                                    <span className="text-xs sm:text-sm text-slate-600">
-                                                      {typeof candidate.videoDurationSec === 'number' ? formatRecordingClock(Math.floor(candidate.videoDurationSec)) : '—'}
-                                                    </span>
-                                                  </TableCell>
-                                                </>
-                                              )}
-                                              {effectiveWorkflowStages.ocr && (
-                                                <TableCell className="py-3 sm:py-4 text-center">
-                                                  <div className="flex items-center justify-center gap-2">
-                                                    {Number((candidate as any).noqMarker ?? 0) === 1 ? (
-                                                      <StatusBadge
-                                                        status="stopped"
-                                                        clickable={false}
-                                                      />
-                                                    ) : (
-                                                      <StatusBadge
-                                                        status={candidate.phase2}
-                                                        clickable={candidate.phase2 === "completed" || candidate.phase2 === "pending" || candidate.phase2 === "approved"}
-                                                        onClick={() => handleOpenOcrReview(candidate)}
-                                                      />
-                                                    )}
-                                                    {(['completed', 'approved', 'pending'] as string[]).includes(candidate.phase2) && candidate.standardsMet && apiConfig?.ocrConfig?.StandardsMetCount !== false ? (() => {
-                                                      const met = Number(candidate.standardsMet?.met ?? 0)
-                                                      const rawTotal = Number(candidate.standardsMet?.total ?? 0)
-                                                      const total = rawTotal
-                                                      const text = `${met}/${total}`
-                                                      return (
-                                                        <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] sm:text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
-                                                          {text}
-                                                        </span>
-                                                      )
-                                                    })() : null}
-                                                    {(candidate as any).rawOcrStatus === 4 && Number((candidate as any).noqMarker ?? 0) !== 1 && (
-                                                      <button
-                                                        onClick={() => handleRunOcr(candidate)}
-                                                        disabled={runningOcrCandidates.has(candidate.id)}
-                                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-600 border border-blue-300 hover:bg-blue-200 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                                                        title="OCR status stopped. Click to re-run OCR."
-                                                      >
-                                                        {runningOcrCandidates.has(candidate.id) ? <Loader2 className="w-3 h-3 animate-spin" /> : <RotateCcw className="w-3 h-3" />}
-                                                        {runningOcrCandidates.has(candidate.id) ? 'Running...' : 'Rerun'}
-                                                      </button>
-                                                    )}
-                                                  </div>
-                                                </TableCell>
-                                              )}
-                                              {effectiveWorkflowStages.evaluation && (
-                                                <TableCell className="py-3 sm:py-4 text-center">
-                                                  <div className="flex items-center justify-center gap-2 flex-wrap">
-                                                    {Number((candidate as any).noqMarker ?? 0) === 1 ? (
-                                                      <StatusBadge
-                                                        status="stopped"
-                                                        clickable={false}
-                                                      />
-                                                    ) : (
-                                                      <StatusBadge
-                                                        status={candidate.phase3}
-                                                        clickable={candidate.phase3 === "completed" || candidate.phase3 === "pending" || candidate.phase3 === "approved"}
-                                                        onClick={() => handleOpenEvaluationReview(candidate)}
-                                                      />
-                                                    )}
-                                                    {isCandidateStalled(candidate) && candidate.phase3 === 'in-progress' && Number((candidate as any).noqMarker ?? 0) !== 1 && (
-                                                      <button
-                                                        onClick={() => handleRestartEvaluation(candidate)}
-                                                        disabled={restartingCandidates.has(candidate.id)}
-                                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-orange-50 text-orange-700 border border-orange-300 hover:bg-orange-100 transition-colors disabled:opacity-50"
-                                                        title="Stalled 30+ min. Click to restart."
-                                                      >
-                                                        {restartingCandidates.has(candidate.id) ? <Loader2 className="w-3 h-3 animate-spin" /> : <RotateCcw className="w-3 h-3" />}
-                                                        {restartingCandidates.has(candidate.id) ? 'Restarting...' : 'Stalled'}
-                                                      </button>
-                                                    )}
-                                                    {(candidate as any).rawMarkingStatus === 4 && Number((candidate as any).noqMarker ?? 0) !== 1 && (
-                                                      <button
-                                                        onClick={() => handleRunEvaluation(candidate)}
-                                                        disabled={runningEvalCandidates.has(candidate.id)}
-                                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-600 border border-blue-300 hover:bg-blue-200 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                                                        title="Evaluation stopped. Click to re-run evaluation."
-                                                      >
-                                                        {runningEvalCandidates.has(candidate.id) ? <Loader2 className="w-3 h-3 animate-spin" /> : <RotateCcw className="w-3 h-3" />}
-                                                        {runningEvalCandidates.has(candidate.id) ? 'Running...' : 'Rerun'}
-                                                      </button>
-                                                    )}
-                                                    {candidate.evaluationMarks !== undefined && Number((candidate as any).noqMarker ?? 0) !== 1 ? (
-                                                      <button
-                                                        onClick={() => handleOpenEvaluationReview(candidate)}
-                                                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer ${getEvaluationScoreChipClasses(candidate.evaluationMarks, candidate.maxMarks, getPassMarkThresholdFor(candidate))}`}
-                                                      >
-                                                        {candidate.evaluationMarks}/{candidate.maxMarks || 100}
-                                                      </button>
-                                                    ) : null}
-                                                  </div>
-                                                </TableCell>
-                                              )}
-                                              {/* Paired with the Quick Approve header: both hide together so the
-                                                  column count stays aligned. */}
-                                              {!hideQuickApproveColumn && (
-                                                <TableCell className="py-3 sm:py-4 text-center">
-                                                {renderQuickApproveToggle(candidate)}
-                                                </TableCell>
-                                              )}
-                                            </TableRow>
+                                            <CandidateRow key={candidate.id} layout="folderChild" {...candidateRowPropsOf(candidate)} />
                                           )
                                         })
                                       }
@@ -12289,176 +10726,7 @@ const OCREvaluation = ({
                                     // Render candidates without any folder/category as plain rows (no "Uncategorized" group)
                                     candidatesWithoutCategory.forEach((candidate) => {
                                       rows.push(
-                                        <TableRow
-                                          key={candidate.id}
-                                          className={`border-b border-slate-100 last:border-b-0 ${selectedCandidates.has(candidate.id) ? 'bg-teal-50/50' : ''
-                                            }`}
-                                        >
-                                          <TableCell className="py-3 sm:py-4">
-                                            <TooltipProvider>
-                                              <Tooltip>
-                                                <TooltipTrigger asChild>
-                                                  <div className="inline-block">
-                                                    <Checkbox
-                                                      checked={selectedCandidates.has(candidate.id)}
-                                                      onCheckedChange={(checked) => { if (!isSelectable(candidate)) return; handleSelectCandidate(candidate.id, checked as boolean) }}
-                                                      disabled={!isSelectable(candidate)}
-                                                      className="data-[state=checked]:bg-teal-600 data-[state=checked]:border-teal-600 disabled:opacity-50 disabled:cursor-not-allowed"
-                                                    />
-                                                  </div>
-                                                </TooltipTrigger>
-                                                {!isSelectable(candidate) && (
-                                                  <TooltipContent side="bottom" className="text-xs py-1 px-2 bg-white border border-slate-200 rounded-md shadow-sm z-50">
-                                                    This workspace belongs to another user
-                                                  </TooltipContent>
-                                                )}
-                                              </Tooltip>
-                                            </TooltipProvider>
-                                          </TableCell>
-                                          <TableCell className="py-3 sm:py-4 text-center">
-                                            <button
-                                              onClick={isCandidateInfoEnabled ? () => openCandidateDetails(candidate) : undefined}
-                                              disabled={!isCandidateInfoEnabled}
-                                              className={`text-center text-xs sm:text-sm ${isCandidateInfoEnabled ? 'font-medium text-teal-700 hover:text-teal-800 hover:underline cursor-pointer' : 'font-medium text-slate-700 cursor-default'}`}
-                                            >
-                                              {candidate.candidateName}
-                                            </button>
-                                          </TableCell>
-                                          {(effectiveWorkflowStages.segmentation || effectiveWorkflowStages.indexing) && (
-                                            <TableCell className="py-3 sm:py-4 text-center">
-                                              <div className="flex items-center justify-center gap-2">
-                                                <StatusBadge
-                                                  status={candidate.phase1}
-                                                  clickable={candidate.phase1 === "completed" || candidate.phase1 === "pending" || candidate.phase1 === "approved"}
-                                                  afterLabel={(() => {
-                                                    const isRev = Number((candidate as any).isReview ?? 0) === 1;
-                                                    const isNoq = Number((candidate as any).noqMarker ?? 0) === 1;
-                                                    const isMultiq = Number((candidate as any).multiqMarker ?? 0) === 1;
-                                                    const isEligiblePhase = candidate.phase1 === 'completed' || candidate.phase1 === 'pending' || candidate.phase1 === 'approved';
-                                                    if (!isEligiblePhase || (!isRev && !isNoq && !isMultiq)) return undefined;
-                                                    return (
-                                                      <div className="flex items-center gap-1 ml-1">
-                                                        {isRev && <span className="inline-block w-0 h-0 border-l-[5px] border-l-transparent border-r-[5px] border-r-transparent border-t-[8px] border-t-red-500" title="Review Required" />}
-                                                        {isNoq && <span title="No Question Marker" className="flex items-center"><HelpCircle className="w-3.5 h-3.5 text-orange-500 font-bold" /></span>}
-                                                        {isMultiq && <span title="Multi Question Marker" className="flex items-center"><Combine className="w-3.5 h-3.5 text-indigo-500" /></span>}
-                                                      </div>
-                                                    );
-                                                  })()}
-                                                  onClick={() => handleOpenPhase1Review(candidate)}
-                                                />
-                                              </div>
-                                            </TableCell>
-                                          )}
-                                          {isVideoCandidateTable && (
-                                            <>
-                                              <TableCell className="py-3 sm:py-4 text-center">
-                                                <span className="text-xs sm:text-sm text-slate-700 truncate block max-w-[160px] mx-auto" title={candidate.videoFileName}>
-                                                  {candidate.videoFileName || '—'}
-                                                </span>
-                                              </TableCell>
-                                              <TableCell className="py-3 sm:py-4 text-center">
-                                                <span className="text-xs sm:text-sm text-slate-600">
-                                                  {typeof candidate.videoDurationSec === 'number' ? formatRecordingClock(Math.floor(candidate.videoDurationSec)) : '—'}
-                                                </span>
-                                              </TableCell>
-                                            </>
-                                          )}
-                                          {effectiveWorkflowStages.ocr && (
-                                            <TableCell className="py-3 sm:py-4 text-center">
-                                              <div className="flex items-center justify-center gap-2">
-                                                {Number((candidate as any).noqMarker ?? 0) === 1 ? (
-                                                  <StatusBadge
-                                                    status="stopped"
-                                                    clickable={false}
-                                                  />
-                                                ) : (
-                                                  <StatusBadge
-                                                    status={candidate.phase2}
-                                                    clickable={candidate.phase2 === "completed" || candidate.phase2 === "pending" || candidate.phase2 === "approved"}
-                                                    onClick={() => handleOpenOcrReview(candidate)}
-                                                  />
-                                                )}
-                                                {(['completed', 'approved', 'pending'] as string[]).includes(candidate.phase2) && candidate.standardsMet && apiConfig?.ocrConfig?.StandardsMetCount !== false ? (() => {
-                                                  const met = Number(candidate.standardsMet?.met ?? 0)
-                                                  const rawTotal = Number(candidate.standardsMet?.total ?? 0)
-                                                  const total = rawTotal
-                                                  const text = `${met}/${total}`
-                                                  return (
-                                                    <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] sm:text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
-                                                      {text}
-                                                    </span>
-                                                  )
-                                                })() : null}
-                                                {(candidate as any).rawOcrStatus === 4 && Number((candidate as any).noqMarker ?? 0) !== 1 && (
-                                                  <button
-                                                    onClick={() => handleRunOcr(candidate)}
-                                                    disabled={runningOcrCandidates.has(candidate.id)}
-                                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-600 border border-blue-300 hover:bg-blue-200 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                                                    title="OCR status stopped. Click to re-run OCR."
-                                                  >
-                                                    {runningOcrCandidates.has(candidate.id) ? <Loader2 className="w-3 h-3 animate-spin" /> : <RotateCcw className="w-3 h-3" />}
-                                                    {runningOcrCandidates.has(candidate.id) ? 'Running...' : 'Rerun'}
-                                                  </button>
-                                                )}
-                                              </div>
-                                            </TableCell>
-                                          )}
-                                          {effectiveWorkflowStages.evaluation && (
-                                            <TableCell className="py-3 sm:py-4 text-center">
-                                              <div className="flex items-center justify-center gap-2 flex-wrap">
-                                                {Number((candidate as any).noqMarker ?? 0) === 1 ? (
-                                                  <StatusBadge
-                                                    status="stopped"
-                                                    clickable={false}
-                                                  />
-                                                ) : (
-                                                  <StatusBadge
-                                                    status={candidate.phase3}
-                                                    clickable={candidate.phase3 === "completed" || candidate.phase3 === "pending" || candidate.phase3 === "approved"}
-                                                    onClick={() => handleOpenEvaluationReview(candidate)}
-                                                  />
-                                                )}
-                                                {isCandidateStalled(candidate) && candidate.phase3 === 'in-progress' && Number((candidate as any).noqMarker ?? 0) !== 1 && (
-                                                  <button
-                                                    onClick={() => handleRestartEvaluation(candidate)}
-                                                    disabled={restartingCandidates.has(candidate.id)}
-                                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-orange-50 text-orange-700 border border-orange-300 hover:bg-orange-100 transition-colors disabled:opacity-50"
-                                                    title="Stalled 30+ min. Click to restart."
-                                                  >
-                                                    {restartingCandidates.has(candidate.id) ? <Loader2 className="w-3 h-3 animate-spin" /> : <RotateCcw className="w-3 h-3" />}
-                                                    {restartingCandidates.has(candidate.id) ? 'Restarting...' : 'Stalled'}
-                                                  </button>
-                                                )}
-                                                {(candidate as any).rawMarkingStatus === 4 && Number((candidate as any).noqMarker ?? 0) !== 1 && (
-                                                  <button
-                                                    onClick={() => handleRunEvaluation(candidate)}
-                                                    disabled={runningEvalCandidates.has(candidate.id)}
-                                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-600 border border-blue-300 hover:bg-blue-200 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                                                    title="Evaluation stopped. Click to re-run evaluation."
-                                                  >
-                                                    {runningEvalCandidates.has(candidate.id) ? <Loader2 className="w-3 h-3 animate-spin" /> : <RotateCcw className="w-3 h-3" />}
-                                                    {runningEvalCandidates.has(candidate.id) ? 'Running...' : 'Rerun'}
-                                                  </button>
-                                                )}
-                                                {candidate.evaluationMarks !== undefined && Number((candidate as any).noqMarker ?? 0) !== 1 ? (
-                                                  <button
-                                                    onClick={() => handleOpenEvaluationReview(candidate)}
-                                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors cursor-pointer ${getEvaluationScoreChipClasses(candidate.evaluationMarks, candidate.maxMarks, getPassMarkThresholdFor(candidate))}`}
-                                                  >
-                                                    {candidate.evaluationMarks}/{candidate.maxMarks || 100}
-                                                  </button>
-                                                ) : null}
-                                              </div>
-                                            </TableCell>
-                                          )}
-                                          {/* Paired with the Quick Approve header: both hide together so the
-                                              column count stays aligned. */}
-                                          {!hideQuickApproveColumn && (
-                                            <TableCell className="py-3 sm:py-4 text-center">
-                                            {renderQuickApproveToggle(candidate)}
-                                            </TableCell>
-                                          )}
-                                        </TableRow>
+                                        <CandidateRow key={candidate.id} layout="unfiled" {...candidateRowPropsOf(candidate)} />
                                       )
                                     })
 
@@ -12467,165 +10735,7 @@ const OCREvaluation = ({
                                 ) : (
                                   // Flat list when single folder or no folders
                                   filteredCandidates.map((candidate, index) => (
-                                    <TableRow
-                                      key={candidate.id}
-                                      className={`border-b border-slate-100 last:border-b-0 ${selectedCandidates.has(candidate.id) ? 'bg-teal-50/50' : ''
-                                        }`}
-                                    >
-                                      <TableCell className="py-3 sm:py-4">
-                                        <TooltipProvider>
-                                          <Tooltip>
-                                            <TooltipTrigger asChild>
-                                              <div className={`inline-block ${!isSelectable(candidate) ? 'cursor-not-allowed' : ''}`}>
-                                                <Checkbox
-                                                  checked={selectedCandidates.has(candidate.id)}
-                                                  onCheckedChange={(checked) => { if (!isSelectable(candidate)) return; handleSelectCandidate(candidate.id, checked as boolean) }}
-                                                  disabled={!isSelectable(candidate)}
-                                                  className={`data-[state=checked]:bg-teal-600 data-[state=checked]:border-teal-600 ${!isSelectable(candidate) ? 'opacity-50 pointer-events-none' : ''}`}
-                                                />
-                                              </div>
-                                            </TooltipTrigger>
-                                            {!isSelectable(candidate) && (
-                                              <TooltipContent side="bottom" className="text-xs py-1 px-2 bg-white border border-slate-200 rounded-md shadow-sm z-50">
-                                                This workspace belongs to another user
-                                              </TooltipContent>
-                                            )}
-                                          </Tooltip>
-                                        </TooltipProvider>
-                                      </TableCell>
-                                      <TableCell className="py-3 sm:py-4 text-center">
-                                        <button
-                                          onClick={isCandidateInfoEnabled ? () => openCandidateDetails(candidate) : undefined}
-                                          disabled={!isCandidateInfoEnabled}
-                                          className={`text-center text-xs sm:text-sm ${isCandidateInfoEnabled ? 'font-medium text-teal-700 hover:text-teal-800 hover:underline cursor-pointer' : 'font-medium text-slate-700 cursor-default'}`}
-                                        >
-                                          {candidate.candidateName}
-                                        </button>
-                                      </TableCell>
-                                      {(effectiveWorkflowStages.segmentation || effectiveWorkflowStages.indexing) && (
-                                        <TableCell className="py-3 sm:py-4 text-center">
-                                          <div className="flex items-center justify-center gap-2">
-                                            <StatusBadge
-                                              status={candidate.phase1}
-                                              clickable={candidate.phase1 === "completed" || candidate.phase1 === "pending" || candidate.phase1 === "approved"}
-                                              afterLabel={(() => {
-                                                const isRev = Number((candidate as any).isReview ?? 0) === 1;
-                                                const isNoq = Number((candidate as any).noqMarker ?? 0) === 1;
-                                                const isMultiq = Number((candidate as any).multiqMarker ?? 0) === 1;
-                                                const isEligiblePhase = candidate.phase1 === 'completed' || candidate.phase1 === 'pending' || candidate.phase1 === 'approved';
-                                                if (!isEligiblePhase || (!isRev && !isNoq && !isMultiq)) return undefined;
-                                                return (
-                                                  <div className="flex items-center gap-1 ml-1">
-                                                    {isRev && <span className="inline-block w-0 h-0 border-l-[5px] border-l-transparent border-r-[5px] border-r-transparent border-t-[8px] border-t-red-500" title="Review Required" />}
-                                                    {isNoq && <span title="No Question Marker" className="flex items-center"><HelpCircle className="w-3.5 h-3.5 text-orange-500 font-bold" /></span>}
-                                                    {isMultiq && <span title="Multi Question Marker" className="flex items-center"><Combine className="w-3.5 h-3.5 text-indigo-500" /></span>}
-                                                  </div>
-                                                );
-                                              })()}
-                                              onClick={() => handleOpenPhase1Review(candidate)}
-                                            />
-                                          </div>
-                                        </TableCell>
-                                      )}
-                                      {isVideoCandidateTable && (
-                                        <>
-                                          <TableCell className="py-3 sm:py-4 text-center">
-                                            <span className="text-xs sm:text-sm text-slate-700 truncate block max-w-[160px] mx-auto" title={candidate.videoFileName}>
-                                              {candidate.videoFileName || '—'}
-                                            </span>
-                                          </TableCell>
-                                          <TableCell className="py-3 sm:py-4 text-center">
-                                            <span className="text-xs sm:text-sm text-slate-600">
-                                              {typeof candidate.videoDurationSec === 'number' ? formatRecordingClock(Math.floor(candidate.videoDurationSec)) : '—'}
-                                            </span>
-                                          </TableCell>
-                                        </>
-                                      )}
-                                      {effectiveWorkflowStages.ocr && (
-                                        <TableCell className="py-3 sm:py-4 text-center">
-                                          <div className="flex items-center justify-center gap-2">
-                                            {Number((candidate as any).noqMarker ?? 0) === 1 ? (
-                                              <StatusBadge
-                                                status="stopped"
-                                                clickable={false}
-                                              />
-                                            ) : (
-                                              <StatusBadge
-                                                status={candidate.phase2}
-                                                clickable={candidate.phase2 === "completed" || candidate.phase2 === "pending" || candidate.phase2 === "approved"}
-                                                onClick={() => handleOpenOcrReview(candidate)}
-                                              />
-                                            )}
-                                            {(['completed', 'approved', 'pending'] as string[]).includes(candidate.phase2) && candidate.standardsMet && apiConfig?.ocrConfig?.StandardsMetCount !== false ? (() => {
-                                              const met = Number(candidate.standardsMet?.met ?? 0)
-                                              const rawTotal = Number(candidate.standardsMet?.total ?? 0)
-                                              const total = rawTotal
-                                              const text = `${met}/${total}`
-                                              return (
-                                                <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] sm:text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
-                                                  {text}
-                                                </span>
-                                              )
-                                            })() : null}
-                                            {(candidate as any).rawOcrStatus === 4 && Number((candidate as any).noqMarker ?? 0) !== 1 && (
-                                              <button
-                                                onClick={() => handleRunOcr(candidate)}
-                                                disabled={runningOcrCandidates.has(candidate.id)}
-                                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-600 border border-blue-300 hover:bg-blue-200 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                                                title="OCR status stopped. Click to re-run OCR."
-                                              >
-                                                {runningOcrCandidates.has(candidate.id) ? <Loader2 className="w-3 h-3 animate-spin" /> : <RotateCcw className="w-3 h-3" />}
-                                                {runningOcrCandidates.has(candidate.id) ? 'Running...' : 'Rerun'}
-                                              </button>
-                                            )}
-                                          </div>
-                                        </TableCell>
-                                      )}
-                                      {effectiveWorkflowStages.evaluation && (
-                                        <TableCell className="py-3 sm:py-4 text-center">
-                                          <div className="flex items-center justify-center gap-2">
-                                            {Number((candidate as any).noqMarker ?? 0) === 1 ? (
-                                              <StatusBadge
-                                                status="stopped"
-                                                clickable={false}
-                                              />
-                                            ) : (
-                                              <StatusBadge
-                                                status={candidate.phase3}
-                                                clickable={candidate.phase3 === "completed" || candidate.phase3 === "pending" || candidate.phase3 === "approved"}
-                                                onClick={() => handleOpenEvaluationReview(candidate)}
-                                              />
-                                            )}
-                                            {(candidate as any).rawMarkingStatus === 4 && Number((candidate as any).noqMarker ?? 0) !== 1 && (
-                                              <button
-                                                onClick={() => handleRunEvaluation(candidate)}
-                                                disabled={runningEvalCandidates.has(candidate.id)}
-                                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-600 border border-blue-300 hover:bg-blue-200 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                                                title="Evaluation stopped. Click to re-run evaluation."
-                                              >
-                                                {runningEvalCandidates.has(candidate.id) ? <Loader2 className="w-3 h-3 animate-spin" /> : <RotateCcw className="w-3 h-3" />}
-                                                {runningEvalCandidates.has(candidate.id) ? 'Running...' : 'Rerun'}
-                                              </button>
-                                            )}
-                                            {candidate.evaluationMarks !== undefined && Number((candidate as any).noqMarker ?? 0) !== 1 ? (
-                                              <div
-                                                // onClick={() => handleOpenEvaluationReview(candidate)}
-                                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${getEvaluationScoreChipClasses(candidate.evaluationMarks, candidate.maxMarks, getPassMarkThresholdFor(candidate))}`}
-                                              >
-                                                {candidate.evaluationMarks}/{candidate.maxMarks ?? 100}
-                                              </div>
-                                            ) : null}
-                                          </div>
-                                        </TableCell>
-                                      )}
-                                      {/* Paired with the Quick Approve header: both hide together so the
-                                          column count stays aligned. */}
-                                      {!hideQuickApproveColumn && (
-                                        <TableCell className="py-3 sm:py-4 text-center">
-                                        {renderQuickApproveToggle(candidate)}
-                                        </TableCell>
-                                      )}
-                                    </TableRow>
+                                    <CandidateRow key={candidate.id} layout="flat" {...candidateRowPropsOf(candidate)} />
                                   ))
                                 )}
                               </TableBody>
@@ -12641,6 +10751,7 @@ const OCREvaluation = ({
           )}
         </div>
       </main>
+      </div>
 
       {/* Delete Workspace Confirmation */}
       <AlertDialog open={showWorkspaceDeleteConfirm} onOpenChange={setShowWorkspaceDeleteConfirm}>
@@ -12648,7 +10759,7 @@ const OCREvaluation = ({
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2 text-red-600">
               <AlertTriangle className="h-5 w-5" />
-              Delete Workspace
+              Delete Workspace?
             </AlertDialogTitle>
             <AlertDialogDescription asChild>
               <div>
@@ -12691,7 +10802,7 @@ const OCREvaluation = ({
                   Deleting...
                 </>
               ) : (
-                'Confirm Deletion'
+                'Delete'
               )}
             </AlertDialogAction>
           </AlertDialogFooter>
@@ -12763,14 +10874,19 @@ const OCREvaluation = ({
               {isConfigLoadingForDialog ? (
                 <div className="mt-2 flex items-center gap-2 text-xs text-slate-400">
                   <svg className="animate-spin h-3 w-3 text-teal-500" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" /><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z" /></svg>
-                  Loading workflow configuration…
+                  Loading workflow configuration...
                 </div>
               ) : uploadPolicy.allowedStructures.length > 0 ? (
                 // Driven by the active policy, so the list can never advertise a
                 // shape the picker and validator would then reject.
                 <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-400">
-                  <span className="font-semibold text-slate-500">Allowed structures:</span>
-                  {uploadPolicy.allowedStructures.map(structure => (
+                  <span className="font-semibold text-slate-500">Accepted uploads:</span>
+                  {(uploadCategoryNoun === 'Video'
+                    ? ['Video (MP4)']
+                    : uploadCategoryNoun === 'Audio'
+                      ? ['Audio (MP3/WAV) or a live recording']
+                      : uploadPolicy.allowedStructures
+                  ).map(structure => (
                     <span key={structure}>• {structure}</span>
                   ))}
                 </div>
@@ -12787,81 +10903,65 @@ const OCREvaluation = ({
 
             <div className={`grid gap-6 ${questionFlowMode ? 'grid-cols-1' : 'grid-cols-1 lg:grid-cols-2'}`}>
               <div className="space-y-6">
-                {/* ── Image / Audio / Video toggle — offered for OCR only and OCR +
-                    Evaluation, in Standalone Mode or not. An additional upload inherits
-                    the workspace's own kind, so the choice is not offered again there.
-                    The admin's old per-org default (if any) only pre-selects a value
-                    below; it no longer restricts the choice - the evaluator decides. ── */}
-                {!isAdditionalUploadMode
-                  && !isConfigLoadingForDialog
-                  && supportsAudioUpload && (
+                {/* ── Image / Audio / Video — offered for OCR only and OCR + Evaluation,
+                    in Standalone Mode or not. An additional upload must match what the
+                    workspace already holds (its mediaType), so there it shows only that
+                    one category, selected and locked. The admin's old per-org default
+                    (if any) only pre-selects a value when creating; the evaluator decides. ── */}
+                {!isConfigLoadingForDialog && supportsAudioUpload && (
                   <div className="space-y-2">
                     <label className="text-xs font-semibold text-slate-600 uppercase tracking-wider">Category</label>
                     <div className="grid grid-cols-3 gap-3">
-                      {/* Files already attached belong to the mode they were picked
-                          in, so changing the mode drops them rather than sending an
-                          image down the audio path. */}
-                      <button
-                        type="button"
-                        onClick={() => { setStandaloneUploadMode('image'); setStandaloneOcrImages([]); setQFlowImages({}) }}
-                        className={`relative flex flex-col items-start gap-1 p-3 rounded-xl border text-left transition-all ${
-                          standaloneUploadMode === 'image'
-                            ? 'border-teal-500 bg-teal-50/50 ring-1 ring-teal-500'
-                            : 'border-slate-200 bg-white hover:border-slate-300'
-                        }`}
-                      >
-                        {standaloneUploadMode === 'image' && (
-                          <span className="absolute top-2 right-2 flex items-center justify-center w-4 h-4 rounded-full bg-teal-500">
-                            <Check className="w-2.5 h-2.5 text-white" />
-                          </span>
-                        )}
-                        <span className="flex items-center gap-1.5 text-sm font-semibold text-slate-800">
-                          <Edit3 className="w-3.5 h-3.5 text-slate-500" />
-                          Handwritten
-                        </span>
-                        <span className="text-xs text-slate-400">Scanned scripts</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => { setStandaloneUploadMode('audio'); setStandaloneOcrImages([]); setQFlowImages({}) }}
-                        className={`relative flex flex-col items-start gap-1 p-3 rounded-xl border text-left transition-all ${
-                          standaloneUploadMode === 'audio'
-                            ? 'border-teal-500 bg-teal-50/50 ring-1 ring-teal-500'
-                            : 'border-slate-200 bg-white hover:border-slate-300'
-                        }`}
-                      >
-                        {standaloneUploadMode === 'audio' && (
-                          <span className="absolute top-2 right-2 flex items-center justify-center w-4 h-4 rounded-full bg-teal-500">
-                            <Check className="w-2.5 h-2.5 text-white" />
-                          </span>
-                        )}
-                        <span className="flex items-center gap-1.5 text-sm font-semibold text-slate-800">
-                          <AudiotrackOutlinedIcon className="w-3.5 h-3.5 text-slate-500" />
-                          Audio
-                        </span>
-                        <span className="text-xs text-slate-400">Recordings</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => { setStandaloneUploadMode('video'); setStandaloneOcrImages([]); setQFlowImages({}) }}
-                        className={`relative flex flex-col items-start gap-1 p-3 rounded-xl border text-left transition-all ${
-                          standaloneUploadMode === 'video'
-                            ? 'border-teal-500 bg-teal-50/50 ring-1 ring-teal-500'
-                            : 'border-slate-200 bg-white hover:border-slate-300'
-                        }`}
-                      >
-                        {standaloneUploadMode === 'video' && (
-                          <span className="absolute top-2 right-2 flex items-center justify-center w-4 h-4 rounded-full bg-teal-500">
-                            <Check className="w-2.5 h-2.5 text-white" />
-                          </span>
-                        )}
-                        <span className="flex items-center gap-1.5 text-sm font-semibold text-slate-800">
-                          <Play className="w-3.5 h-3.5 text-slate-500" />
-                          Video
-                        </span>
-                        <span className="text-xs text-slate-400">Recorded answers</span>
-                      </button>
+                      {UPLOAD_CATEGORIES
+                        .filter(category => !isAdditionalUploadMode || category.mode === standaloneUploadMode)
+                        .map(({ mode, label, hint, Icon }) => {
+                          const selected = standaloneUploadMode === mode
+                          const content = (
+                            <>
+                              {selected && (
+                                <span className="absolute top-2 right-2 flex items-center justify-center w-4 h-4 rounded-full bg-teal-500">
+                                  <Check className="w-2.5 h-2.5 text-white" />
+                                </span>
+                              )}
+                              <span className="flex items-center gap-1.5 text-sm font-semibold text-slate-800">
+                                <Icon className="w-3.5 h-3.5 text-slate-500" />
+                                {label}
+                              </span>
+                              <span className="text-xs text-slate-400">{hint}</span>
+                            </>
+                          )
+                          return isAdditionalUploadMode ? (
+                            <div
+                              key={mode}
+                              data-upload-category={mode}
+                              className="relative flex flex-col items-start gap-1 p-3 rounded-xl border text-left border-teal-500 bg-teal-50/50 ring-1 ring-teal-500"
+                            >
+                              {content}
+                            </div>
+                          ) : (
+                            // Files already attached belong to the mode they were picked
+                            // in, so changing the mode drops them rather than sending an
+                            // image down the audio path.
+                            <button
+                              key={mode}
+                              type="button"
+                              data-upload-category={mode}
+                              aria-pressed={selected}
+                              onClick={() => { setStandaloneUploadMode(mode); setStandaloneOcrImages([]); setQFlowImages({}) }}
+                              className={`relative flex flex-col items-start gap-1 p-3 rounded-xl border text-left transition-all ${
+                                selected
+                                  ? 'border-teal-500 bg-teal-50/50 ring-1 ring-teal-500'
+                                  : 'border-slate-200 bg-white hover:border-slate-300'
+                              }`}
+                            >
+                              {content}
+                            </button>
+                          )
+                        })}
                     </div>
+                    {isAdditionalUploadMode && (
+                      <p className="text-xs text-slate-400">Set by this workspace. Additional files must be in the same category.</p>
+                    )}
                   </div>
                 )}
                 {/* Workspace Name */}
@@ -12890,7 +10990,7 @@ const OCREvaluation = ({
                 {questionFlowMode && (
                   <div className="space-y-2">
                     <label className="text-sm font-medium text-slate-700">
-                      {isAdditionalUploadMode ? 'Candidate Name / Reg.No' : 'Candidate Name'} <span className="text-red-500">*</span>
+                      {isAdditionalUploadMode ? 'Candidate Name / Number' : 'Candidate Name'} <span className="text-red-500">*</span>
                     </label>
                     <div>
                       <Input
@@ -12905,8 +11005,9 @@ const OCREvaluation = ({
                   </div>
                 )}
 
-                {/* ── Standalone OCR-only: image / audio upload ──────── */}
-                {standaloneMode && effectiveWorkflowStages.ocr && !effectiveWorkflowStages.segmentation && !effectiveWorkflowStages.indexing && !effectiveWorkflowStages.evaluation && (
+                {/* ── OCR-only: image / audio upload - not gated on standaloneMode,
+                    see isStandaloneOcrOnlyMode's comment for why ──────── */}
+                {effectiveWorkflowStages.ocr && !effectiveWorkflowStages.segmentation && !effectiveWorkflowStages.indexing && !effectiveWorkflowStages.evaluation && (
                   <div className="space-y-3 mt-2">
                     <label className="text-sm font-medium text-slate-700">
                       {isVideoUploadMode
@@ -12917,10 +11018,10 @@ const OCREvaluation = ({
                       <span className="text-red-500">*</span>
                       <span className="ml-1.5 text-xs font-normal text-slate-400">
                         {isVideoUploadMode
-                          ? '(1–3 MP4)'
+                          ? '(1–3 MP4 files)'
                           : isAudioUploadMode
-                            ? (audioInputSource === 'record' ? '(1–3 recordings · saved as WAV)' : '(1–3 MP3 / WAV)')
-                            : '(1–3 PNG / JPG )'}
+                            ? (audioInputSource === 'record' ? '(1–3 recordings · saved as WAV)' : '(1–3 MP3 / WAV files)')
+                            : '(1–3 PNG / JPG images)'}
                       </span>
                     </label>
 
@@ -12955,7 +11056,7 @@ const OCREvaluation = ({
                           }
                           if (accepted.length > 0) {
                             setStandaloneOcrImages(prev => [...prev, ...accepted])
-                            toast.success(`${accepted.length} ${recordedKind} file(s) added`)
+                            toast.success(`${accepted.length} ${recordedKind} file${accepted.length === 1 ? '' : 's'} added`)
                           }
                         } else {
                           const matching = incoming.filter(f => /\.(png|jpe?g)$/i.test(f.name))
@@ -12965,8 +11066,8 @@ const OCREvaluation = ({
                             splitMixedImageFormats(matching, standaloneOcrImages)
                           if (wrongFormat.length > 0) {
                             toast.error(wasAlreadySet
-                              ? `This upload already uses ${format?.toUpperCase()} images, so ${wrongFormat.length} file(s) in another format were skipped.`
-                              : `Images must all be the same format. ${wrongFormat.length} file(s) that were not ${format?.toUpperCase()} were skipped.`)
+                              ? `This upload already uses ${format?.toUpperCase()} images. Skipped ${wrongFormat.length} file${wrongFormat.length === 1 ? '' : 's'} in another format.`
+                              : `Images must all be the same format. Skipped ${wrongFormat.length} non-${format?.toUpperCase()} file${wrongFormat.length === 1 ? '' : 's'}.`)
                           }
                           if (sameFormat.length === 0) return
                           const { fresh, duplicates } = splitAlreadyAttached(sameFormat, standaloneOcrImages)
@@ -12980,7 +11081,7 @@ const OCREvaluation = ({
                           }
                           if (accepted.length > 0) {
                             setStandaloneOcrImages(prev => [...prev, ...accepted])
-                            toast.success(`${accepted.length} image(s) added`)
+                            toast.success(`${accepted.length} image${accepted.length === 1 ? '' : 's'} added`)
                           }
                         }
                       }
@@ -13046,8 +11147,8 @@ const OCREvaluation = ({
                             </div>
                             <p className="text-sm font-medium text-slate-700 mb-1">
                               {isVideo
-                                ? 'Drop video file(s) here or click to browse'
-                                : isAudio ? 'Drop audio file(s) here or click to browse' : 'Drop images here or click to browse'}
+                                ? 'Drop video files here or click to browse'
+                                : isAudio ? 'Drop audio files here or click to browse' : 'Drop images here or click to browse'}
                             </p>
                             <p className="text-xs text-slate-400">
                               {isVideo
@@ -13074,7 +11175,7 @@ const OCREvaluation = ({
                             <div className="space-y-1.5">
                               <div className="flex items-center justify-between">
                                 <span className="text-xs font-medium text-slate-600">
-                                  {standaloneOcrImages.length} {isVideo ? 'video file(s)' : 'image(s)'} selected
+                                  {standaloneOcrImages.length} {isVideo ? 'video file' : 'image'}{standaloneOcrImages.length === 1 ? '' : 's'} selected
                                 </span>
                                 {/* With a single file the row's own Remove does the same
                                     job, so Clear all only appears once there are several. */}
@@ -13084,7 +11185,7 @@ const OCREvaluation = ({
                                     onClick={() => setStandaloneOcrImages([])}
                                     className="text-xs underline underline-offset-2 text-slate-500 hover:text-slate-700"
                                   >
-                                    Clear all
+                                    Clear All
                                   </button>
                                 )}
                               </div>
@@ -13129,7 +11230,7 @@ const OCREvaluation = ({
                     confirm). Without it this column would hold only Workspace Name beside a
                     280px upload area. It reads effectiveWorkflowStages, so a disabled stage
                     never appears. */}
-                {(standaloneMode || isAdditionalUploadMode || genericSubjectMode) && (() => {
+                {(isGenericSubject || isAdditionalUploadMode) && (() => {
                   const stageSteps = [
                     { key: 'segmentation', label: 'Segmentation', Icon: ScanLine },
                     { key: 'indexing', label: 'Indexing', Icon: Layers },
@@ -13145,7 +11246,7 @@ const OCREvaluation = ({
                       {isAdditionalUploadMode && (
                         <p className="text-xs text-slate-500 mb-3 leading-relaxed">
                           Files are added to <span className="font-medium text-slate-700">{selectedWorkspace?.name || newWorkspaceName || 'this workspace'}</span>
-                          {!standaloneMode && (resolveSubjectName() || selectedSubject)
+                          {!isGenericSubject && (resolveSubjectName() || selectedSubject)
                             ? <> in <span className="font-medium text-slate-700">{resolveSubjectName() || selectedSubject}</span></>
                             : null}.
                         </p>
@@ -13177,7 +11278,7 @@ const OCREvaluation = ({
                     Upload Additional Files, where the subject is the open workspace's, and
                     where the configuration has no subject step at all. All three are
                     auto-confirmed (see the subjectConfirmed effect) rather than asked. */}
-                {!standaloneMode && !isAdditionalUploadMode && !genericSubjectMode && (
+                {!isGenericSubject && !isAdditionalUploadMode && (
                   <div className="space-y-4">
                     <div className="flex items-start gap-3 px-4 py-4 bg-blue-50 border border-blue-200 rounded-xl">
                       <Info className="w-5 h-5 text-blue-500 mt-0.5 flex-shrink-0" />
@@ -13333,13 +11434,13 @@ const OCREvaluation = ({
                       <Input
                         value={questionNumbers}
                         onChange={(e) => setQuestionNumbers(e.target.value)}
-                        placeholder="e.g. 1, 2, 3a, 3b, 4"
+                        placeholder="e.g., 1, 2, 3a, 3b, 4"
                         className="h-10 border-cyan-200 focus-visible:ring-cyan-500"
                       />
                       <p className="text-xs text-slate-500 flex items-center gap-1.5 mt-2">
                         <Info className="w-3.5 h-3.5 text-cyan-500" />
                         {effectiveWorkflowStages.evaluation && !effectiveWorkflowStages.ocr
-                          ? 'Required for Evaluation: enter the question numbers to evaluate against OCR data.'
+                          ? 'Required for Evaluation. Enter the question numbers to evaluate against the OCR data.'
                           : 'Enter a comma-separated list of question numbers to extract.'}
                       </p>
                     </div>
@@ -13374,13 +11475,13 @@ const OCREvaluation = ({
                           <textarea
                             value={evalOcrText}
                             onChange={(e) => setEvalOcrText(e.target.value)}
-                            placeholder="Paste the OCR extracted text here to evaluate..."
+                            placeholder="Paste the extracted OCR text to evaluate..."
                             rows={8}
                             className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500 resize-none"
                           />
                           <p className="text-xs text-slate-500 flex items-center gap-1.5">
                             <Info className="w-3.5 h-3.5 text-teal-500" />
-                            Paste the OCR output text that needs to be evaluated.
+                            Paste the OCR output text to be evaluated.
                           </p>
                         </div>
                         <div className="space-y-2">
@@ -13390,7 +11491,7 @@ const OCREvaluation = ({
                           <Input
                             value={questionNumbers}
                             onChange={(e) => setQuestionNumbers(e.target.value)}
-                            placeholder="e.g. 1, 2, 3a, 3b, 4"
+                            placeholder="e.g., 1, 2, 3a, 3b, 4"
                             className="h-10 border-cyan-200 focus-visible:ring-cyan-500"
                           />
                           <p className="text-xs text-slate-500 flex items-center gap-1.5">
@@ -13419,7 +11520,7 @@ const OCREvaluation = ({
                           </div>
                           <div>
                             <p className="text-lg font-semibold text-teal-800">
-                              {addedFilesInfo.files.length} file(s) selected
+                              {addedFilesInfo.files.length} file{addedFilesInfo.files.length === 1 ? '' : 's'} selected
                             </p>
                             <p className="text-sm text-teal-600 mb-4">
                               {formatFileSize(addedFilesInfo.totalSize || addedFilesInfo.files.reduce((acc, f) => acc + f.size, 0))}
@@ -13431,7 +11532,7 @@ const OCREvaluation = ({
                               className="text-teal-600 border-teal-200 hover:bg-teal-100 h-9 px-4"
                             >
                               <X className="w-4 h-4 mr-2" />
-                              Clear and choose different files
+                              Clear and Choose Different Files
                             </Button>
                           </div>
                         </div>
@@ -13501,14 +11602,14 @@ const OCREvaluation = ({
                                 const isFolder = !!anyWithPath || !!(window as any).webkitRequestFileSystem
                                 const v = await validateWorkspaceStructure(allFiles, isFolder, isAdditionalUploadMode)
                                 if (!v.valid) {
-                                  if (!v.popup) toast.error(v.message || 'Invalid upload structure')
+                                  if (!v.popup) toast.error(v.message || 'Invalid upload structure.')
                                 } else {
                                   const conflict = findPdfNameConflict(allFiles)
                                   if (conflict) {
                                     toast.error(`File name "${conflict}" matches an existing candidate name. Rename the file and try again.`)
                                   } else {
                                     setAddedFilesInfo({ files: allFiles, totalSize })
-                                    toast.success(`${allFiles.length} file(s) added`)
+                                    toast.success(`${allFiles.length} file${allFiles.length === 1 ? '' : 's'} added`)
                                   }
                                 }
                               } else {
@@ -13524,14 +11625,14 @@ const OCREvaluation = ({
                                   const totalSize = validFiles.reduce((acc, f) => acc + f.size, 0)
                                   const v = await validateWorkspaceStructure(validFiles, false, isAdditionalUploadMode)
                                   if (!v.valid) {
-                                    if (!v.popup) toast.error(v.message || 'Invalid upload structure')
+                                    if (!v.popup) toast.error(v.message || 'Invalid upload structure.')
                                   } else {
                                     const conflict = findPdfNameConflict(validFiles)
                                     if (conflict) {
                                       toast.error(`File name "${conflict}" matches an existing candidate name. Rename the file and try again.`)
                                     } else {
                                       setAddedFilesInfo({ files: validFiles, totalSize })
-                                      toast.success(`${validFiles.length} file(s) added`)
+                                      toast.success(`${validFiles.length} file${validFiles.length === 1 ? '' : 's'} added`)
                                     }
                                   }
                                 } else {
@@ -13553,7 +11654,7 @@ const OCREvaluation = ({
                                 const totalSize = fileArr.reduce((acc, f) => acc + f.size, 0)
                                 const v = await validateWorkspaceStructure(fileArr, false, isAdditionalUploadMode)
                                 if (!v.valid) {
-                                  if (!v.popup) toast.error(v.message || 'Invalid upload structure')
+                                  if (!v.popup) toast.error(v.message || 'Invalid upload structure.')
                                     ; (e.target as HTMLInputElement).value = ''
                                 } else {
                                   const conflict = findPdfNameConflict(fileArr)
@@ -13562,7 +11663,7 @@ const OCREvaluation = ({
                                       ; (e.target as HTMLInputElement).value = ''
                                   } else {
                                     setAddedFilesInfo({ files: fileArr, totalSize })
-                                    toast.success(`${fileArr.length} file(s) selected`)
+                                    toast.success(`${fileArr.length} file${fileArr.length === 1 ? '' : 's'} selected`)
                                   }
                                 }
                               }
@@ -13587,7 +11688,7 @@ const OCREvaluation = ({
                                   const totalSize = pdfFiles.reduce((acc, f) => acc + f.size, 0)
                                   const v = await validateWorkspaceStructure(pdfFiles, true, isAdditionalUploadMode)
                                   if (!v.valid) {
-                                    if (!v.popup) toast.error(v.message || 'Invalid folder structure')
+                                    if (!v.popup) toast.error(v.message || 'Invalid folder structure.')
                                       ; (e.target as HTMLInputElement).value = ''
                                   } else {
                                     const conflict = findPdfNameConflict(pdfFiles)
@@ -13599,7 +11700,7 @@ const OCREvaluation = ({
                                     }
                                   }
                                 } else {
-                                  toast.error(`No valid files found in folder. Expected ${uploadPolicy.expected}.`)
+                                  toast.error(`No valid files found in the folder. Expected ${uploadPolicy.expected}.`)
                                 }
                               }
                             }}
@@ -13659,7 +11760,7 @@ const OCREvaluation = ({
                               <input
                                 type="text"
                                 className="w-full px-3 py-2 border border-slate-200 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
-                                placeholder="e.g. 1"
+                                placeholder="e.g., 1"
                                 value={manualEvalQid}
                                 onChange={(e) => setManualEvalQid(e.target.value)}
                               />
@@ -13746,11 +11847,11 @@ const OCREvaluation = ({
                                 const isFolder = !!anyWithPath || !!(window as any).webkitRequestFileSystem
                                 const v = await validateWorkspaceStructure(allFiles, isFolder)
                                 if (!v.valid) {
-                                  if (!v.popup) toast.error(v.message || 'Invalid upload structure')
+                                  if (!v.popup) toast.error(v.message || 'Invalid upload structure.')
                                 } else {
                                   setNewWorkspaceFiles(allFiles)
                                   setNewWorkspaceIsFolder(isFolder)
-                                  toast.success(`${allFiles.length} file(s) added`)
+                                  toast.success(`${allFiles.length} file${allFiles.length === 1 ? '' : 's'} added`)
                                 }
                               } else {
                                 toast.error(`No valid files found. Expected ${uploadPolicy.expected}.`)
@@ -13765,11 +11866,11 @@ const OCREvaluation = ({
                                 if (validFiles.length > 0) {
                                   const v = await validateWorkspaceStructure(validFiles, false)
                                   if (!v.valid) {
-                                    if (!v.popup) toast.error(v.message || 'Invalid upload structure')
+                                    if (!v.popup) toast.error(v.message || 'Invalid upload structure.')
                                   } else {
                                     setNewWorkspaceFiles(validFiles)
                                     setNewWorkspaceIsFolder(false)
-                                    toast.success(`${validFiles.length} file(s) added`)
+                                    toast.success(`${validFiles.length} file${validFiles.length === 1 ? '' : 's'} added`)
                                   }
                                 } else {
                                   toast.error(`No valid files found. Expected ${uploadPolicy.expected}.`)
@@ -13790,12 +11891,12 @@ const OCREvaluation = ({
                                 const arr = Array.from(files)
                                 const v = await validateWorkspaceStructure(arr, false)
                                 if (!v.valid) {
-                                  if (!v.popup) toast.error(v.message || 'Invalid upload structure')
+                                  if (!v.popup) toast.error(v.message || 'Invalid upload structure.')
                                     // clear the input
                                     ; (e.target as HTMLInputElement).value = ''
                                 } else {
                                   setNewWorkspaceFiles(arr)
-                                  toast.success(`${files.length} file(s) selected`)
+                                  toast.success(`${files.length} file${files.length === 1 ? '' : 's'} selected`)
                                 }
                               }
                             }}
@@ -13819,14 +11920,14 @@ const OCREvaluation = ({
                                 if (pdfFiles.length > 0) {
                                   const v = await validateWorkspaceStructure(pdfFiles, true)
                                   if (!v.valid) {
-                                    if (!v.popup) toast.error(v.message || 'Invalid folder structure')
+                                    if (!v.popup) toast.error(v.message || 'Invalid folder structure.')
                                       ; (e.target as HTMLInputElement).value = ''
                                   } else {
                                     setNewWorkspaceFiles(pdfFiles)
                                     setNewWorkspaceIsFolder(true)
                                   }
                                 } else {
-                                  toast.error(`No valid files found in folder. Expected ${uploadPolicy.expected}.`)
+                                  toast.error(`No valid files found in the folder. Expected ${uploadPolicy.expected}.`)
                                 }
                               }
                             }}
@@ -13870,7 +11971,7 @@ const OCREvaluation = ({
                               className="h-10 px-4 text-xs bg-white border-teal-400 text-teal-700 hover:bg-teal-500 hover:text-white hover:border-teal-500 hover:shadow-md transition-all duration-200 w-full sm:w-auto"
                             >
                               <FolderOpen className="w-4 h-4 mr-2" />
-                              Upload Folder(s)
+                              Upload Folder
                             </Button>
                             )}
                           </div>
@@ -13883,7 +11984,7 @@ const OCREvaluation = ({
                         </div>
                         <div>
                           <p className="text-lg font-semibold text-teal-800">
-                            {newWorkspaceFiles.length} file(s) selected
+                            {newWorkspaceFiles.length} file{newWorkspaceFiles.length === 1 ? '' : 's'} selected
                           </p>
                           <p className="text-sm text-teal-600 mb-4">
                             {(newWorkspaceFiles.reduce((acc, f) => acc + f.size, 0) / (1024 * 1024)).toFixed(2)} MB total
@@ -13895,7 +11996,7 @@ const OCREvaluation = ({
                             className="text-teal-600 border-teal-200 hover:bg-teal-100 h-9 px-4"
                           >
                             <X className="w-4 h-4 mr-2" />
-                            Clear and choose different files
+                            Clear and Choose Different Files
                           </Button>
                         </div>
                       </div>
@@ -13934,8 +12035,8 @@ const OCREvaluation = ({
               </Button>
               <Button
                 onClick={async () => {
-                  const isStandaloneMode = localStorage.getItem('standalone_mode') === '1';
-                  const isStandaloneOcrOnly = isStandaloneMode && effectiveWorkflowStages.ocr && !effectiveWorkflowStages.segmentation && !effectiveWorkflowStages.indexing && !effectiveWorkflowStages.evaluation;
+                  // Not gated on standalone_mode - see isStandaloneOcrOnlyMode's comment.
+                  const isStandaloneOcrOnly = effectiveWorkflowStages.ocr && !effectiveWorkflowStages.segmentation && !effectiveWorkflowStages.indexing && !effectiveWorkflowStages.evaluation;
 
                   // Upload Additional Files only: refuse a registration number that is
                   // already in this workspace, before any upload / OCR / save call runs.
@@ -13948,15 +12049,15 @@ const OCREvaluation = ({
                   }
 
                   if (isStandaloneOcrOnly) {
-                    if (!newWorkspaceName.trim()) { toast.error('Please enter a workspace name'); return; }
-                    if (!newWorkspaceCandidateName.trim()) { toast.error('Please enter a candidate name'); return; }
+                    if (!newWorkspaceName.trim()) { toast.error('Enter a workspace name.'); return; }
+                    if (!newWorkspaceCandidateName.trim()) { toast.error('Enter a candidate name.'); return; }
                     const isAudioStandalone = isAudioUploadMode;
                     const isVideoStandalone = isVideoUploadMode;
                     if (standaloneOcrImages.length === 0) {
                       toast.error(
-                        isVideoStandalone ? 'Please upload at least 1 video file (MP4).'
-                          : isAudioStandalone ? 'Please upload at least 1 audio file (MP3/WAV).'
-                            : 'Please upload at least 1 image (PNG/JPG/JPEG).'
+                        isVideoStandalone ? 'Upload at least one video file (MP4).'
+                          : isAudioStandalone ? 'Upload at least one audio file (MP3/WAV).'
+                            : 'Upload at least one image (PNG/JPG/JPEG).'
                       );
                       return;
                     }
@@ -13973,7 +12074,7 @@ const OCREvaluation = ({
                       setStandaloneOcrOverlayLoading(true);
                       setStandaloneOcrLoading(true);
                       const orgCode = sessionStorage.getItem('orgCode') || '';
-                      const custCode = 'ICME';
+                      const custCode = CUST_CODE;
                       const userCode = sessionStorage.getItem('userCode') || '';
                       // When standalone mode is ON, always use the hardcoded Generic subject
                       const subjectCode = 'generic';
@@ -13990,20 +12091,26 @@ const OCREvaluation = ({
                           orgCode, custCode, userCode, subjectCode, workspaceId: 0,
                           workspaceName: newWorkspaceName.trim(), candidateCount: 0,
                           standardCount: standardCountForMode(standaloneUploadMode),
+                          yearCode: sessionStorage.getItem('yearcode') || sessionStorage.getItem('yearCode') || '',
+                          cycleCode: sessionStorage.getItem('cyclecode') || sessionStorage.getItem('cycleCode') || '',
                         });
                         outWorkspaceId = workspaceRes.data.outWorkspaceId ?? workspaceRes.data.outworkspaceid;
                       }
-                      if (!outWorkspaceId) throw new Error('Workspace ID missing from response');
+                      if (!outWorkspaceId) throw new Error('The server did not return a workspace ID. Please try again.');
 
                       // ── Step 2: Build script path + register candidate ────────
                       const scriptPath = [custCode, orgCode, subjectName, newWorkspaceName.trim(), newWorkspaceCandidateName.trim()]
                         .map(part => String(part ?? '').trim().replace(/^\/+|\/+$/g, '')).filter(Boolean).join('/');
-                      setStandaloneOcrStep('Saving candidate info...');
+                      setStandaloneOcrStep('Saving candidate information...');
                       await axios.post(API_ENDPOINTS.saveCandidateInfo, {
                         firstName: 'N/A', lastName: 'N/A', registrationNumber: newWorkspaceCandidateName.trim(),
                         centerName: 'N/A', centerAddress: 'N/A', subjectCode, orgCode, custCode, numberOfQuestions: 0,
                         scriptPath, dateOfExamination: 'N/A', countryName: 'N/A', workspaceId: outWorkspaceId,
                         folderName: '', userCode, isValid: 0,
+                        // The files actually uploaded below (standaloneOcrImages):
+                        // "0" PDF, "1" audio, "2" video, "3" images, and how many.
+                        fileType: candidateFileTypeCodeOf(standaloneOcrImages.map(file => file.name), candidateFileTypeCodeForMode(standaloneUploadMode)),
+                        fileCount: standaloneOcrImages.length,
                       });
 
                       // ── Step 2.5: Upload the selected files to the server ─────
@@ -14018,7 +12125,7 @@ const OCREvaluation = ({
                       standaloneOcrImages.forEach(file => uploadForm.append('files', file));
                       const uploadRes = await axios.post(isAudioUpload ? API_ENDPOINTS.uploadAudios : API_ENDPOINTS.uploadPngs, uploadForm);
                       if (!uploadRes || uploadRes.status < 200 || uploadRes.status >= 300) {
-                        throw new Error(uploadRes?.data?.message || (isVideoUploadMode ? 'Failed to upload video' : isAudioUpload ? 'Failed to upload audio' : 'Failed to upload images'));
+                        throw new Error(uploadRes?.data?.message || (isVideoUploadMode ? 'Unable to upload the video.' : isAudioUpload ? 'Unable to upload the audio.' : 'Unable to upload the images.'));
                       }
 
                       // ── Step 3 (audio): transcribe-audio ──────────────────────
@@ -14036,9 +12143,17 @@ const OCREvaluation = ({
                         setStandaloneOcrStep('Transcribing video...');
                         const videoOcrExtractedText: Record<string, Record<string, VideoTranscriptionResult>> = { '1': {} };
                         for (const file of standaloneOcrImages) {
-                          videoOcrExtractedText['1'][`${scriptPath}/${file.name}`] = await transcribeVideoFile(file);
+                          videoOcrExtractedText['1'][`${scriptPath}/${file.name}`] = await transcribeVideoFile(file, {
+                            orgcode: orgCode,
+                            custcode: custCode,
+                            usercode: userCode,
+                            registrationnumber: newWorkspaceCandidateName.trim(),
+                            workspaceid: outWorkspaceId,
+                            qid: '1',
+                            scriptpath: scriptPath,
+                          });
                         }
-                        const questionsTranscribed = Object.values(videoOcrExtractedText['1']).some(result => result.text.trim().length > 0) ? 1 : 0;
+                        const questionsTranscribed = Object.values(videoOcrExtractedText['1']).some(result => result.transcription.trim().length > 0) ? 1 : 0;
 
                         setStandaloneOcrStep('Saving OCR data...');
                         const videoOcrRes = await axios.post(API_ENDPOINTS.saveOcrData, sanitizePayload({
@@ -14055,9 +12170,14 @@ const OCREvaluation = ({
                           scriptpath: scriptPath,
                           remainingcount: 0,
                           totalcandidatecount: 1,
+                          // Same as the audio branch's transcribe-audio: the backend
+                          // queues the evaluation only when the workflow config
+                          // selects Evaluation.
+                          run_evaluation: true,
+                          subjectcode: subjectCode,
                         }));
                         if (!videoOcrRes || videoOcrRes.status < 200 || videoOcrRes.status >= 300) {
-                          throw new Error(videoOcrRes?.data?.message || 'Failed to save the video transcription');
+                          throw new Error(videoOcrRes?.data?.message || 'Unable to save the video transcription.');
                         }
                         // Standalone Mode: Standards Met Count does not apply, so (like
                         // the audio branch) no recalculate-standards follows here either.
@@ -14078,32 +12198,26 @@ const OCREvaluation = ({
                           subjectcode: subjectCode,
                         });
                         if (!transcribeRes || transcribeRes.status < 200 || transcribeRes.status >= 300) {
-                          throw new Error(transcribeRes?.data?.message || 'Failed to transcribe audio');
+                          throw new Error(transcribeRes?.data?.message || 'Unable to transcribe the audio.');
                         }
                       } else {
-                      // ── Step 3: AI Transcription for each image ───────────────
-                      // Reuse runExtraction from @/lib/extraction (same API, same form fields)
-                      const { runExtraction, DEFAULT_OPTIONS } = await import('@/lib/extraction');
-                      const extractedResults: any[] = [];
-                      for (let idx = 0; idx < standaloneOcrImages.length; idx++) {
-                        const imgFile = standaloneOcrImages[idx];
-                        setStandaloneOcrStep(`Extracting image ${idx + 1} of ${standaloneOcrImages.length}...`);
-                        const result = await runExtraction({ subject: 'General', file: imgFile, options: DEFAULT_OPTIONS });
-                        extractedResults.push(result);
-                      }
-
-                      // ── Step 4: Build OCR payload (Q1 → each image file path) ─
-                      // Use question key "1" since standalone has no question list.
-                      // Each image is a separate key; they remain isolated by question+image.
+                      // ── Step 3 (images): the normal OCR pipeline ──────────────
+                      // The same chain every other image upload uses (OCR +
+                      // Evaluation's per-question flow): the uploaded pages are saved
+                      // with empty text, then recalculate-standards has the backend
+                      // OCR them - it re-extracts every empty page with its own
+                      // handwriting OCR (transcription, LaTeX, interpretation and
+                      // per-word confidence) and saves the result. Nothing is sent to
+                      // the separate AITranscription/extract API from the browser.
+                      // Question key "1": standalone has no question list, and each
+                      // image stays its own page under it.
                       setStandaloneOcrStep('Saving OCR data...');
-                      const ocrExtractedText: Record<string, Record<string, any>> = {};
-                      const perQ: Record<string, any> = {};
-                      standaloneOcrImages.forEach((f, i) => {
-                        perQ[`${scriptPath}/${f.name}`] = extractedResults[i] ?? {};
+                      const ocrExtractedText: Record<string, Record<string, string>> = { '1': {} };
+                      standaloneOcrImages.forEach(f => {
+                        ocrExtractedText['1'][`${scriptPath}/${f.name}`] = '';
                       });
-                      ocrExtractedText['1'] = perQ;
 
-                      // ── Step 5: save-ocr-data (existing endpoint, existing payload structure) ─
+                      // ── Step 4: save-ocr-data (existing endpoint, existing payload structure) ─
                       const ocrRes = await axios.post(API_ENDPOINTS.saveOcrData, sanitizePayload({
                         custcode: custCode,
                         orgcode: orgCode,
@@ -14120,39 +12234,34 @@ const OCREvaluation = ({
                         totalcandidatecount: 1,
                       }));
                       if (!ocrRes || ocrRes.status < 200 || ocrRes.status >= 300) {
-                        throw new Error(ocrRes?.data?.message || 'Failed to save OCR data');
+                        throw new Error(ocrRes?.data?.message || 'Unable to save OCR data.');
                       }
 
-                      // ── Step 5b: recalculate standards ───────────────────────
-                      // save-ocr-data is followed by recalculate-standards, except in
-                      // Standalone Mode: Standards Met Count does not apply there, so
-                      // the recalculation is skipped.
-                      if (!standaloneMode) {
-                        setStandaloneOcrStep('Recalculating standards...');
-                        const standaloneQuestionPageMapping: Record<string, string[]> = {};
-                        Object.entries(ocrExtractedText).forEach(([questionKey, perQuestion]) => {
-                          standaloneQuestionPageMapping[questionKey] = Object.keys(perQuestion ?? {});
-                        });
-                        const standaloneStandardsRes = await postRecalculateStandards({
-                          orgcode: orgCode,
-                          custcode: custCode,
-                          usercode: userCode,
-                          isall: 1,
-                          registrationnumber: newWorkspaceCandidateName.trim(),
-                          subjectcode: subjectCode,
-                          workspaceid: Number(outWorkspaceId),
-                          questions: [],
-                          userprompt: '',
-                          processdata: {
-                            registration_number: newWorkspaceCandidateName.trim(),
-                            question_page_mapping: standaloneQuestionPageMapping,
-                            ocr_extracted_text: ocrExtractedText,
-                          },
-                        });
-                        // Accepted on HTTP 2xx.
-                        if (!standaloneStandardsRes || standaloneStandardsRes.status < 200 || standaloneStandardsRes.status >= 300) {
-                          throw new Error(standaloneStandardsRes?.data?.message || 'Failed to recalculate standards');
-                        }
+                      // ── Step 5: run OCR (recalculate-standards) ──────────────
+                      // Always called now - in Standalone Mode too - because this is
+                      // where the pages are actually OCR'd. The backend also works out
+                      // the standards here; Standalone Mode just doesn't show them.
+                      // Evaluation is not in this workflow, so the backend skips it.
+                      setStandaloneOcrStep(`Running OCR on ${standaloneOcrImages.length} image${standaloneOcrImages.length === 1 ? '' : 's'}...`);
+                      const ocrRunRes = await postRecalculateStandards({
+                        orgcode: orgCode,
+                        custcode: custCode,
+                        usercode: userCode,
+                        isall: 1,
+                        registrationnumber: newWorkspaceCandidateName.trim(),
+                        subjectcode: subjectCode,
+                        workspaceid: Number(outWorkspaceId),
+                        questions: [],
+                        userprompt: '',
+                        processdata: {
+                          registration_number: newWorkspaceCandidateName.trim(),
+                          question_page_mapping: { '1': Object.keys(ocrExtractedText['1']) },
+                          ocr_extracted_text: ocrExtractedText,
+                        },
+                      });
+                      // Accepted on HTTP 2xx.
+                      if (!ocrRunRes || ocrRunRes.status < 200 || ocrRunRes.status >= 300) {
+                        throw new Error(ocrRunRes?.data?.message || 'Unable to run OCR.');
                       }
                       }
 
@@ -14189,9 +12298,9 @@ const OCREvaluation = ({
                       syncWorkspaceIdToSession(workspaceToOpen);
                       await loadCandidatesForWorkspaceRef.current(workspaceToOpen, { silent: true, force: true });
                       startCandidatePolling(workspaceToOpen);
-                      toast.success(isAudioUpload ? 'Audio uploaded and transcription completed successfully!' : 'OCR extraction completed successfully!');
+                      toast.success(isAudioUpload ? 'Recording uploaded and transcribed' : 'OCR extraction completed');
                     } catch (e: any) {
-                      toast.error(e?.response?.data?.message || e?.message || 'Failed to process OCR');
+                      toast.error(e?.response?.data?.message || e?.message || 'Unable to complete OCR. Please try again.');
                     } finally {
                       setStandaloneOcrOverlayLoading(false);
                       setStandaloneOcrLoading(false);
@@ -14205,11 +12314,11 @@ const OCREvaluation = ({
                   // creating straight away. Creation still runs from that popup.
                   if (questionFlowMode) {
                     if (!newWorkspaceName.trim()) {
-                      toast.error('Please enter a workspace name')
+                      toast.error('Enter a workspace name.')
                       return
                     }
                     if (!newWorkspaceCandidateName.trim()) {
-                      toast.error('Please enter a candidate name')
+                      toast.error('Enter a candidate name.')
                       return
                     }
                     setQFlowActiveIndex(0)
@@ -14230,10 +12339,11 @@ const OCREvaluation = ({
                 disabled={
                   (() => {
                     if (isCheckingCandidateDuplicate) return true;
-                    // In standalone mode: subject confirmation is hidden, so bypass that gate
-                    const needsSubjectConfirm = !standaloneMode && !genericSubjectMode;
-                    // Standalone OCR-only: require workspace name, candidate name, and 1–3 images
-                    const isStandaloneOcrOnlyCheck = standaloneMode && effectiveWorkflowStages.ocr && !effectiveWorkflowStages.segmentation && !effectiveWorkflowStages.indexing && !effectiveWorkflowStages.evaluation;
+                    // With the generic subject (no Evaluation) subject confirmation is hidden, so bypass that gate
+                    const needsSubjectConfirm = !isGenericSubject;
+                    // OCR-only: require workspace name, candidate name, and 1–3 images.
+                    // Not gated on standaloneMode - see isStandaloneOcrOnlyMode's comment.
+                    const isStandaloneOcrOnlyCheck = effectiveWorkflowStages.ocr && !effectiveWorkflowStages.segmentation && !effectiveWorkflowStages.indexing && !effectiveWorkflowStages.evaluation;
                     if (isStandaloneOcrOnlyCheck) return !newWorkspaceName.trim() || !newWorkspaceCandidateName.trim() || standaloneOcrImages.length === 0 || standaloneOcrLoading;
                     // Checked before the manual-eval branch: when the popup owns the
                     // input, the manual qid/text fields are not rendered at all, so
@@ -14251,8 +12361,9 @@ const OCREvaluation = ({
                 className="bg-teal-600 hover:bg-teal-700 text-white disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {(() => {
-                  // Standalone OCR-only: show step progress while running
-                  const isStandaloneOcrOnlyLabel = standaloneMode && effectiveWorkflowStages.ocr && !effectiveWorkflowStages.segmentation && !effectiveWorkflowStages.indexing && !effectiveWorkflowStages.evaluation;
+                  // OCR-only: show step progress while running. Not gated on
+                  // standaloneMode - see isStandaloneOcrOnlyMode's comment.
+                  const isStandaloneOcrOnlyLabel = effectiveWorkflowStages.ocr && !effectiveWorkflowStages.segmentation && !effectiveWorkflowStages.indexing && !effectiveWorkflowStages.evaluation;
                   if (isStandaloneOcrOnlyLabel) {
                     return standaloneOcrLoading ? (
                       <>
@@ -14351,7 +12462,7 @@ const OCREvaluation = ({
                       {isSendingAll ? (
                         <>
                           <Loader2 className="w-4 h-4 mr-2 animate-spin inline-block" />
-                          Sending all
+                          Sending all...
                         </>
                       ) : (
                         'Send All'
@@ -14438,7 +12549,7 @@ const OCREvaluation = ({
 
       {/* Preview Dialog */}
       <Dialog open={!!previewCandidate} onOpenChange={(open) => { if (!open) setPreviewCandidate(null) }}>
-        <DialogContent className="max-w-2xl">
+        <DialogContent className="max-w-2xl" aria-describedby={undefined}>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <ScanLine className="w-5 h-5 text-teal-600" />
@@ -14483,7 +12594,7 @@ const OCREvaluation = ({
       {/* Candidate Detail Dialog */}
       {isCandidateInfoEnabled && (
         <Dialog open={!!detailCandidate}>
-          <DialogContent className="w-[calc(100%-2rem)] sm:w-full max-w-2xl mx-auto max-h-[90vh] p-0 overflow-hidden flex flex-col">
+          <DialogContent className="w-[calc(100%-2rem)] sm:w-full max-w-2xl mx-auto max-h-[90vh] p-0 overflow-hidden flex flex-col" aria-describedby={undefined}>
             <div className="p-4 sm:p-6 overflow-y-auto flex-1 min-h-0">
               <DialogHeader className="flex flex-row items-center justify-between gap-2">
                 <DialogTitle className="flex items-center gap-2 text-teal-700">
@@ -14493,7 +12604,7 @@ const OCREvaluation = ({
                 <TooltipProvider>
                   <Tooltip>
                     <TooltipTrigger asChild>
-                      <button
+                      <button aria-label="Close"
                         type="button"
                         onClick={() => {
                           setDetailCandidate(null)
@@ -14553,7 +12664,7 @@ const OCREvaluation = ({
                     <div className="flex items-start gap-3 p-3 rounded-lg bg-slate-50 border border-slate-100">
                       <Building className="w-5 h-5 text-teal-600 mt-0.5" />
                       <div>
-                        <p className="text-xs text-gray-500 uppercase tracking-wide">Centre Name</p>
+                        <p className="text-xs text-gray-500 uppercase tracking-wide">Center Name</p>
                         <p className="font-medium text-gray-900">
                           {candidateInfoLoading
                             ? 'Loading...'
@@ -14565,7 +12676,7 @@ const OCREvaluation = ({
                     <div className="flex items-start gap-3 p-3 rounded-lg bg-slate-50 border border-slate-100">
                       <MapPin className="w-5 h-5 text-teal-600 mt-0.5" />
                       <div>
-                        <p className="text-xs text-gray-500 uppercase tracking-wide">Centre Address</p>
+                        <p className="text-xs text-gray-500 uppercase tracking-wide">Center Address</p>
                         <p className="font-medium text-gray-900">
                           {candidateInfoLoading
                             ? 'Loading...'
@@ -14576,7 +12687,7 @@ const OCREvaluation = ({
                     <div className="flex items-start gap-3 p-3 rounded-lg bg-slate-50 border border-slate-100">
                       <Calendar className="w-5 h-5 text-teal-600 mt-0.5" />
                       <div>
-                        <p className="text-xs text-gray-500 uppercase tracking-wide">Date Of Examination</p>
+                        <p className="text-xs text-gray-500 uppercase tracking-wide">Date of Examination</p>
                         <p className="font-medium text-gray-900">{candidateInfoLoading ? 'Loading...' : (candidateInfoDetails?.dateofexamination || 'N/A')}</p>
                       </div>
                     </div>
@@ -14596,9 +12707,54 @@ const OCREvaluation = ({
         </Dialog>
       )}
 
+      {/* Transcribe Recording - one audio/video answer for the candidate under
+          OCR review, sent to transcribe-upload. Context (codes, candidate,
+          workspace, script path, subject) comes from the open review. */}
+      <Dialog open={showTranscribeDialog && !!ocrReviewCandidate} onOpenChange={(open) => { if (!open) setShowTranscribeDialog(false) }}>
+        <DialogContent
+          className="w-[95vw] max-w-6xl max-h-[92vh] overflow-y-auto"
+          // Only Close / Escape dismiss it, so a stray click can't drop a long upload's result.
+          onInteractOutside={(e) => e.preventDefault()}
+        >
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-slate-800">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-teal-500 to-emerald-600 text-white shadow-md shadow-teal-500/30">
+                <Mic className="h-4 w-4" />
+              </span>
+              Transcribe Recording
+            </DialogTitle>
+            <DialogDescription>
+              Upload one audio or video answer for this candidate. The transcript is saved to the chosen question.
+            </DialogDescription>
+          </DialogHeader>
+          {ocrReviewCandidate && (() => {
+            const { orgCode, custCode, userCode } = getFinalCodes()
+            const registration = (ocrReviewCandidate.registrationName && ocrReviewCandidate.registrationName.trim()) || String(ocrReviewCandidate.id || '')
+            const workspaceIdRaw = String(selectedWorkspace?.id ?? sessionStorage.getItem('workspaceid') ?? '').trim()
+            const workspaceId = ocrSaveMeta?.workspaceid ?? (/^\d+$/.test(workspaceIdRaw) ? Number(workspaceIdRaw) : null)
+            const activeQid = Number(questions[ocrActiveQuestionIndex]?.id)
+            // Same subject rule get-process-data uses on this page.
+            const subjectCode = isGenericSubjectWorkflow() ? 'generic' : (resolveSubjectCode() || '')
+            return (
+              <TranscribeRecordingPanel
+                endpoint={API_ENDPOINTS.transcribeAudioDirect}
+                orgcode={orgCode}
+                custcode={custCode}
+                usercode={userCode}
+                registrationnumber={registration}
+                workspaceid={workspaceId}
+                defaultQid={Number.isInteger(activeQid) ? activeQid : 1}
+                scriptpath={ocrSaveMeta?.scriptpath || ocrSaveMeta?.scriptPath || ''}
+                subjectcode={subjectCode}
+              />
+            )
+          })()}
+        </DialogContent>
+      </Dialog>
+
       {/* OCR Review Dialog */}
       <Dialog open={!!ocrReviewCandidate}>
-        <DialogContent className="max-w-[95vw] w-full h-[95vh] sm:h-[95vh] max-h-[95vh] p-0 overflow-hidden [&>button]:hidden">
+        <DialogContent className="max-w-[95vw] w-full h-[95vh] sm:h-[95vh] max-h-[95vh] p-0 overflow-hidden [&>button]:hidden" aria-describedby={undefined}>
           {/* Dialog Header */}
           <div className="flex items-center justify-between gap-2 p-2 sm:p-3 md:p-4 border-b border-slate-200 bg-white shrink-0">
             <DialogTitle className="flex items-center gap-1.5 sm:gap-2 text-slate-800 text-xs sm:text-sm md:text-base min-w-0">
@@ -14642,7 +12798,7 @@ const OCREvaluation = ({
               <TooltipProvider>
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <button
+                    <button aria-label="Close OCR review"
                       onClick={() => {
                         ocrActiveFetchKeyRef.current = null
                         setPhase1Loading(false)
@@ -14667,7 +12823,7 @@ const OCREvaluation = ({
                     </button>
                   </TooltipTrigger>
                   <TooltipContent side="bottom" className="text-xs py-1 px-2 bg-white border border-slate-200 rounded-md shadow-sm">
-                    Close OCR review dialog
+                    Close OCR review
                   </TooltipContent>
                 </Tooltip>
               </TooltipProvider>
@@ -14676,10 +12832,16 @@ const OCREvaluation = ({
 
           {ocrReviewCandidate && (
             <div className="flex flex-col h-[calc(95vh-52px)] sm:h-[calc(95vh-56px)] md:h-[calc(95vh-64px)] overflow-hidden">
-              {/* Mobile/Tablet: Horizontal Question Selector */}
-              <div className="md:hidden bg-slate-50 border-b border-slate-200 shrink-0">
+              {/* Mobile/Tablet: Horizontal Question Selector. Hidden entirely
+                  when only OCR is selected (isStandaloneOcrOnlyMode) - by
+                  request, even for candidates with several page groups, so
+                  there only the first page group is shown. */}
+              {!isStandaloneOcrOnlyMode && (
+              <div className={`${isStandaloneOcrOnlyMode ? '' : 'md:hidden'} bg-slate-50 border-b border-slate-200 shrink-0`}>
                 <div className="flex items-center gap-2 px-2 py-2">
+                  {!isStandaloneOcrOnlyMode && (
                   <span className="text-xs font-medium text-slate-500 shrink-0">Q:</span>
+                  )}
                   <div className="flex gap-1.5 overflow-x-auto pb-1 scrollbar-hide">
                     {questions.map((question, index) => {
                       const isCurrentQuestion = ocrActiveQuestionIndex === index
@@ -14718,7 +12880,9 @@ const OCREvaluation = ({
                           {phase2VisitedQuestions.has(index) && ocrActiveQuestionIndex !== index ? (
                             <Check className="w-3.5 h-3.5" />
                           ) : (
-                            question.id
+                            // Same reasoning as the desktop sidebar's badge - no real
+                            // question numbers exist for OCR-only.
+                            !isStandaloneOcrOnlyMode && question.id
                           )}
                         </button>
                       )
@@ -14726,7 +12890,7 @@ const OCREvaluation = ({
                   </div>
                   {/* Navigation Arrows */}
                   <div className="flex items-center gap-1 shrink-0 ml-auto">
-                    <button
+                    <button aria-label="Previous question"
                       onClick={() => {
                         const newIndex = Math.max(0, ocrActiveQuestionIndex - 1)
                         setOcrActiveQuestionIndex(newIndex)
@@ -14738,7 +12902,7 @@ const OCREvaluation = ({
                     >
                       <ChevronLeft className="w-4 h-4 text-slate-600" />
                     </button>
-                    <button
+                    <button aria-label="Next question"
                       onClick={() => {
                         const newIndex = Math.min(questions.length - 1, ocrActiveQuestionIndex + 1)
                         // Only allow navigation to next question if current question has been visited
@@ -14756,20 +12920,29 @@ const OCREvaluation = ({
                   </div>
                 </div>
               </div>
+              )}
 
               <div className="flex flex-1 min-h-0">
-                {/* Desktop: Left Sidebar Question List */}
-                <div className={`hidden md:flex ${standaloneMode ? 'w-16 lg:w-20' : 'w-64 lg:w-72'} border-r border-slate-200 bg-slate-50 flex-col shrink-0 transition-all duration-300`}>
+                {/* Desktop: Left Sidebar Question List - hidden entirely for
+                    OCR-only, as is the horizontal selector above, so OCR-only
+                    shows its first page group with no group navigation. */}
+                <div className={`${isStandaloneOcrOnlyMode ? 'hidden' : `hidden md:flex ${standaloneMode ? 'w-16 lg:w-20' : 'w-64 lg:w-72'}`} border-r border-slate-200 bg-slate-50 flex-col shrink-0 transition-all duration-300`}>
                   <div className={`px-3 lg:px-4 py-2.5 lg:py-3 border-b border-slate-200 bg-white shrink-0 flex flex-col ${standaloneMode ? 'items-center' : ''}`}>
                     <div className={`flex items-center ${standaloneMode ? 'justify-center' : 'justify-between'} w-full`}>
                       {!standaloneMode && <h4 className="text-xs lg:text-sm font-semibold text-slate-700">Questions</h4>}
+                      {/* OCR-only has no real questions to count as "reviewed" - these
+                          are synthetic "Page Group N" entries, so the count/progress
+                          bar is hidden rather than showing a misleading X/Y. */}
+                      {!isStandaloneOcrOnlyMode && (
                       <span className={`text-[10px] lg:text-xs font-medium px-2 py-0.5 rounded-full ${phase2VisitedQuestions.size === questions.length
                         ? 'bg-teal-100 text-teal-700'
                         : 'bg-amber-100 text-amber-700'
                         }`}>
                         {phase2VisitedQuestions.size}/{questions.length}
                       </span>
+                      )}
                     </div>
+                    {!isStandaloneOcrOnlyMode && (
                     <div className="mt-2">
                       <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
                         <div
@@ -14779,6 +12952,7 @@ const OCREvaluation = ({
                         />
                       </div>
                     </div>
+                    )}
                   </div>
                   <ScrollArea className="flex-1">
                     <div className="p-1.5 lg:p-2 space-y-1">
@@ -14826,7 +13000,11 @@ const OCREvaluation = ({
                                     {phase2VisitedQuestions.has(index) && ocrActiveQuestionIndex !== index ? (
                                       <Check className="w-3 h-3 lg:w-3.5 lg:h-3.5" />
                                     ) : (
-                                      question.id
+                                      // OCR-only has no real question numbers - these are
+                                      // synthetic "Page Group N" entries (see
+                                      // handleOpenOcrReview), so the number badge is left
+                                      // blank instead of showing a misleading id.
+                                      !isStandaloneOcrOnlyMode && question.id
                                     )}
                                   </span>
                                   {!standaloneMode && (
@@ -14858,7 +13036,7 @@ const OCREvaluation = ({
                         </h3>
                         {standardsSummary && apiConfig?.ocrConfig?.StandardsMetCount !== false && (
                           <div className="ml-auto flex items-center gap-1.5 text-[10px] sm:text-xs text-slate-600 shrink-0">
-                            <span className="text-slate-700">Standard's evaluation credits :</span>
+                            <span className="text-slate-700">Standards evaluation credits:</span>
                             <span className="text-indigo-700 font-semibold">
                               {(() => {
                                 const marks = Number(standardsSummary.standards_marks ?? standardsSummary.standards_marks ?? 0)
@@ -14873,7 +13051,11 @@ const OCREvaluation = ({
                       </div>
                     </div>
 
-                    {/* Active Question Card */}
+                    {/* Active Question Card - only when Evaluation is enabled in the
+                        configuration (get-config-info workflowStages.evaluation): the
+                        question, its max score and the standards credits are
+                        evaluation details. */}
+                    {workflowStages.evaluation && (
                     <div className="px-3 sm:px-4 md:px-6 py-2 sm:py-3 md:py-4 bg-white">
                       <div className="flex items-start gap-2 sm:gap-3 md:gap-4 p-2.5 sm:p-3 md:p-4 rounded-xl bg-gradient-to-r from-teal-50 to-slate-50 border border-teal-100">
                         <div className="flex items-center justify-center h-7 w-7 sm:h-8 sm:w-8 md:h-10 md:w-10 rounded-full bg-teal-600 text-white shrink-0">
@@ -14920,7 +13102,7 @@ const OCREvaluation = ({
                           const boundSegments = mapOcrExtractedToSegments(activeQuestionKey)
                           const segmentsToRender = ocrExtractedTextByQuestion
                             ? boundSegments
-                            : (ocrReviewCandidate.segmentImages || generateMockSegmentImages())
+                            : (ocrReviewCandidate.segmentImages || [])
                           const shouldHideStandardsCreditsButton = segmentsToRender.length === 0 || apiConfig?.ocrConfig?.StandardsMetCount === false
                           const qEval = standardsEvaluation && standardsEvaluation[activeQuestionKey] ? standardsEvaluation[activeQuestionKey] : null
 
@@ -14933,13 +13115,13 @@ const OCREvaluation = ({
                                 onClick={() => setQuestionCompactOpen(prev => !prev)}
                                 className="h-8 px-3 rounded-md border text-sm bg-white hover:bg-slate-50"
                                 aria-expanded={questionCompactOpen}
-                                title={questionCompactOpen ? 'Collapse Standard Counts' : 'Expand Standard Counts'}
+                                title={questionCompactOpen ? 'Collapse standards credits' : 'Expand standards credits'}
                               >
                                 {questionCompactOpen ? (
                                   'Collapse'
                                 ) : qEval ? (
                                   <>
-                                    <span className="text-slate-700">Credits :</span>
+                                    <span className="text-slate-700">Credits:</span>
                                     <span className="ml-2 text-teal-700 font-semibold">{String(qEval.marks_awarded ?? 0)}</span>
                                   </>
                                 ) : (
@@ -14951,17 +13133,20 @@ const OCREvaluation = ({
                         })()}
                       </div>
                     </div>
+                    )}
 
-                    {/* Expanded Question Details (rendered outside the question card) */}
+                    {/* Expanded Question Details (rendered outside the question card).
+                        Opened only from the card's button, so it is hidden with the
+                        card when Evaluation is off - even if it was left open. */}
                     {(() => {
                       const activeQuestionKey = getQuestionKey(questions[ocrActiveQuestionIndex]?.id, ocrActiveQuestionIndex)
                       const boundSegments = mapOcrExtractedToSegments(activeQuestionKey)
                       const segmentsToRender = ocrExtractedTextByQuestion
                         ? boundSegments
-                        : (ocrReviewCandidate.segmentImages || generateMockSegmentImages())
+                        : (ocrReviewCandidate.segmentImages || [])
                       const shouldHideStandardsCreditsButton = segmentsToRender.length === 0 || apiConfig?.ocrConfig?.StandardsMetCount === false
 
-                      if (shouldHideStandardsCreditsButton || !questionCompactOpen) return null
+                      if (!workflowStages.evaluation || shouldHideStandardsCreditsButton || !questionCompactOpen) return null
 
                       const qEval = standardsEvaluation && standardsEvaluation[activeQuestionKey] ? standardsEvaluation[activeQuestionKey] : null
                       return (
@@ -15042,7 +13227,7 @@ const OCREvaluation = ({
                         const boundSegments = mapOcrExtractedToSegments(activeQuestionKey)
                         const segmentsToRender = ocrExtractedTextByQuestion
                           ? boundSegments
-                          : (ocrReviewCandidate.segmentImages || generateMockSegmentImages())
+                          : (ocrReviewCandidate.segmentImages || [])
 
                         if (segmentsToRender.length === 0) {
                           const raw = phase1IndexingRecord?.["question_page_mapping"]?.[activeQuestionKey]
@@ -15056,8 +13241,8 @@ const OCREvaluation = ({
                                   <div className="flex items-start gap-3">
                                     <AlertTriangle className="w-5 h-5 text-orange-600 shrink-0 mt-0.5" />
                                     <div>
-                                      <p className="text-base font-semibold text-orange-800">Not answered / Not tagged</p>
-                                      <p className="mt-0.5 text-sm text-orange-700">No pages mapped for this question.</p>
+                                      <p className="text-base font-semibold text-orange-800">Not answered or not tagged</p>
+                                      <p className="mt-0.5 text-sm text-orange-700">No pages are mapped to this question.</p>
                                     </div>
                                   </div>
                                 </div>
@@ -15071,7 +13256,7 @@ const OCREvaluation = ({
                             return (
                               <div className="static md:absolute md:inset-0 flex items-start justify-center p-4 w-full mt-4 md:mt-0">
                                 <div className="mx-auto max-w-2xl rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                                  Unable to load the mapped image(s). If the API returns local Windows paths (e.g. <span className="font-mono">C:\\...</span>), the browser may block access. Backend should return an HTTP(s) URL (or serve images via an API).
+                                  Unable to load the mapped images. If the API returns local Windows paths (e.g., <span className="font-mono">C:\...</span>), the browser may block access. The backend should return HTTP(S) URLs or serve the images through an API.
                                 </div>
                               </div>
                             )
@@ -15079,8 +13264,8 @@ const OCREvaluation = ({
 
                           return (
                             <div className="rounded-lg sm:rounded-xl border border-slate-200 bg-white p-6 text-center">
-                              <div className="text-sm font-medium text-slate-700">No data found</div>
-                              <div className="mt-1 text-xs text-slate-500">No images or OCR text available for this question.</div>
+                              <div className="text-sm font-medium text-slate-700">No content available</div>
+                              <div className="mt-1 text-xs text-slate-500">No images or OCR text are available for this question.</div>
                             </div>
                           )
                         }
@@ -15088,13 +13273,53 @@ const OCREvaluation = ({
                         return segmentsToRender.map((segment) => {
                           const segmentEditKey = getSegmentEditKey(activeQuestionKey, segment.imageUrl)
                           const isEditingThis = editingSegmentId === segmentEditKey
-                          // An audio answer plays in place of the page image; its
-                          // transcription still shows in the pane beside it.
                           const isAudioSegment = isAudioFileName(segment.label) || isAudioFileName(segment.imageUrl)
-                          // A video answer gets its own pane (player + timestamped
-                          // transcript) instead of the image/audio + OCR text pair below.
                           const isVideoSegment = isVideoFileName(segment.label) || isVideoFileName(segment.imageUrl)
+                          // Video and audio answers share one pane (player + timestamped
+                          // transcript) instead of the image + OCR text pair below; a
+                          // "Transcribe recording" save is placed by its extension, so
+                          // every format (.mov, .m4a, ...) lands there too.
+                          const mediaKind: 'video' | 'audio' | null = isVideoSegment
+                            ? 'video'
+                            : isAudioSegment
+                              ? 'audio'
+                              : segment.recording
+                                ? recordingKindOfPath(segment.imageUrl || segment.label)
+                                : null
                           const currentOcrText = segmentOcrTexts[segmentEditKey] ?? segment.ocrText
+                          // Quick Approve on: Edit sits in the pane's own header (the OCR
+                          // tabs, or the transcript header for video/audio), with Save /
+                          // Cancel there while editing. Saving keeps unchanged words'
+                          // confidence and scores new/changed words 100% (green in the
+                          // view) - see buildEditedSegmentValue.
+                          const segmentEdit: TranscriptEditControl | undefined = ocrReviewCandidate?.quickApprove
+                            ? {
+                              isEditing: isEditingThis,
+                              value: isEditingThis ? editedSegmentOcrText : currentOcrText,
+                              onChange: setEditedSegmentOcrText,
+                              onStart: () => {
+                                setEditingSegmentId(segmentEditKey)
+                                setEditedSegmentOcrText(currentOcrText)
+                              },
+                              onSave: () => {
+                                if (!stripSentenceTimes(editedSegmentOcrText).trim()) return
+                                commitOcrEdit(activeQuestionKey, segment.imageUrl, buildEditedSegmentValue(activeQuestionKey, segment, editedSegmentOcrText))
+                                setSegmentOcrTexts(prev => ({ ...prev, [segmentEditKey]: editedSegmentOcrText }))
+                                setEditingSegmentId(null)
+                                setEditedSegmentOcrText("")
+                                toast.success(`Transcription for ${segment.label} saved`)
+                              },
+                              onCancel: () => {
+                                setEditingSegmentId(null)
+                                setEditedSegmentOcrText("")
+                              },
+                            }
+                            : undefined
+                          // Recorded answers show their length beside the file name
+                          // ("1 PersonaA_Q1.mp4 · 06:12"): the recorded duration when
+                          // known, else where the last transcript segment ends.
+                          const lastSegmentEnd = segment.transcriptSegments?.length ? Number(segment.transcriptSegments[segment.transcriptSegments.length - 1]?.end) || 0 : 0
+                          const mediaAnswerLengthSec = mediaKind ? (segment.recording?.duration_sec || lastSegmentEnd) : 0
 
                           return (
                             <div key={segment.id} className="rounded-lg sm:rounded-xl border border-slate-200 bg-white overflow-hidden">
@@ -15104,144 +13329,84 @@ const OCREvaluation = ({
                                   <div className="flex items-center justify-center h-6 w-6 rounded-full bg-indigo-100 text-indigo-700">
                                     <span className="text-xs font-bold">{segment.id}</span>
                                   </div>
-                                  <span className="text-xs sm:text-sm font-medium text-slate-700">{segment.label}</span>
-                                </div>
-                                {/* Individual Edit/Save/Cancel Buttons - Only show when quickApprove is ON */}
-                                {ocrReviewCandidate?.quickApprove && (
-                                  <div className="flex items-center gap-1.5">
-                                    {isEditingThis ? (
-                                      <>
-                                        <Button
-                                          size="sm"
-                                          onClick={() => {
-                                            const activeQuestionKey = getQuestionKey(questions[ocrActiveQuestionIndex]?.id, ocrActiveQuestionIndex)
-                                            // Video: rebuild segments/words from the edited text instead of
-                                            // saving a plain string, so edited/new words score 100% and a
-                                            // deleted word's confidence goes with it - everything else
-                                            // (unchanged words) keeps what the transcription gave it.
-                                            const nextValue = isVideoSegment
-                                              ? { text: editedSegmentOcrText, segments: rebuildVideoSegmentsFromEditedText(editedSegmentOcrText, segment.transcriptSegments) }
-                                              : editedSegmentOcrText
-                                            commitOcrEdit(activeQuestionKey, segment.imageUrl, nextValue)
-                                            setSegmentOcrTexts(prev => ({ ...prev, [segmentEditKey]: editedSegmentOcrText }))
-                                            setEditingSegmentId(null)
-                                            toast.success(`OCR text for ${segment.label} saved`)
-                                          }}
-                                          disabled={!editedSegmentOcrText.trim()}
-                                          className="h-7 px-2.5 text-xs bg-teal-600 hover:bg-teal-700 text-white disabled:bg-slate-300 disabled:cursor-not-allowed"
-                                        >
-                                          Save
-                                        </Button>
-                                        <Button
-                                          size="sm"
-                                          variant="outline"
-                                          onClick={() => {
-                                            setEditingSegmentId(null)
-                                            setEditedSegmentOcrText("")
-                                          }}
-                                          className="h-7 px-2.5 text-xs border-slate-300"
-                                        >
-                                          Cancel
-                                        </Button>
-                                      </>
-                                    ) : (
-                                      <Button
-                                        size="sm"
-                                        variant="outline"
-                                        onClick={() => {
-                                          setEditingSegmentId(segmentEditKey)
-                                          setEditedSegmentOcrText(currentOcrText)
-                                        }}
-                                        className="h-7 px-2.5 text-xs border-slate-300"
-                                      >
-                                        <Edit2 className="w-3 h-3 mr-1" />
-                                        Update
-                                      </Button>
+                                  <span className="text-xs sm:text-sm font-medium text-slate-700">
+                                    {segment.label}
+                                    {mediaAnswerLengthSec > 0 && (
+                                      <span className="font-normal text-slate-400"> · {formatMediaClock(mediaAnswerLengthSec)}</span>
                                     )}
-                                  </div>
-                                )}
+                                  </span>
+                                </div>
+                                {/* Edit / Save / Cancel live in the pane's own header below
+                                    (Quick Approve on), next to the text they change. */}
                               </div>
 
                               {/* Side-by-side Content */}
                               <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
-                                {isVideoSegment ? (
-                                  isEditingThis ? (
-                                    // Quick Approve editing: one textarea for the whole transcript,
-                                    // spanning both columns. Save re-derives segments/words from this
-                                    // text (see the Save button above) rather than keeping stale ones.
-                                    <div className="p-3 sm:p-4 lg:col-span-2 space-y-2">
-                                      <label className="text-sm font-medium text-slate-700">
-                                        Transcript Text <span className="text-red-500">*</span>
-                                      </label>
-                                      <Textarea
-                                        value={editedSegmentOcrText}
-                                        onChange={(e) => setEditedSegmentOcrText(e.target.value)}
-                                        className="min-h-[180px] sm:min-h-[210px] text-sm bg-white border-slate-300 resize-none"
-                                        placeholder="Enter the video transcript..."
-                                      />
-                                      <p className="text-xs text-slate-500 flex items-center gap-1.5">
-                                        <Info className="w-3.5 h-3.5 text-teal-500" />
-                                        Unchanged words keep their original confidence; new or edited words are scored 100%.
-                                      </p>
-                                    </div>
-                                  ) : (
-                                    <VideoAnswerWithTranscript
-                                      src={segment.imageUrl}
-                                      label={segment.label}
-                                      segments={segment.transcriptSegments ?? []}
-                                      transcriptionLatex={segment.ocrTranscriptionLatex}
-                                      interpretation={segment.ocrInterpretation}
-                                    />
-                                  )
+                                {mediaKind && segment.recording ? (
+                                  // Saved by "Transcribe recording" (transcribe-upload): the
+                                  // recorded-answer layout (player + timestamped transcript
+                                  // side by side), the same for audio and video.
+                                  <VideoAnswerWithTranscript
+                                    kind={mediaKind}
+                                    src={segment.imageUrl}
+                                    label={segment.label}
+                                    // One row per sentence ("0:02 - 0:07") when the
+                                    // backend sent sentences, else per speaker turn.
+                                    segments={timedRowsOf(segment.recording).length > 0
+                                      ? timedRowsOf(segment.recording).map(seg => ({
+                                        text: seg.text,
+                                        start: seg.start,
+                                        end: seg.end,
+                                        speaker: seg.speaker ?? undefined,
+                                        words: seg.words.map(w => ({ text: w.text, confidence: w.confidence, edited: w.edited })),
+                                      }))
+                                      // No timed segments: the whole text as one row from 0:00.
+                                      : (segment.recording.text.trim()
+                                        ? [{ text: segment.recording.text, start: 0, end: segment.recording.duration_sec || Number.MAX_SAFE_INTEGER }]
+                                        : [])}
+                                    transcriptionLatex={segment.ocrTranscriptionLatex}
+                                    interpretation={segment.ocrInterpretation}
+                                    fullText={currentOcrText || segment.recording.text}
+                                    stats={segment.transcriptStats}
+                                    speakers={speakersOf(segment.recording)}
+                                    edit={segmentEdit}
+                                  />
+                                ) : mediaKind ? (
+                                  // Video (.mp4) and audio (.mp3/.wav) answers: the same
+                                  // player + timestamped transcript pane.
+                                  <VideoAnswerWithTranscript
+                                    kind={mediaKind}
+                                    src={segment.imageUrl}
+                                    label={segment.label}
+                                    segments={timedTranscriptOf(segment.transcriptSegments, currentOcrText, segment.ocrConfidenceWords)}
+                                    transcriptionLatex={segment.ocrTranscriptionLatex}
+                                    interpretation={segment.ocrInterpretation}
+                                    fullText={currentOcrText}
+                                    stats={segment.transcriptStats}
+                                    edit={segmentEdit}
+                                  />
                                 ) : (
                                   <>
-                                    {/* Left: the answer itself — an audio recording plays here,
-                                        anything else is shown as the scanned page. */}
-                                    <div className={`p-3 sm:p-4 ${isAudioSegment ? 'flex flex-col' : ''}`}>
+                                    {/* Left: the scanned page. */}
+                                    <div className="p-3 sm:p-4">
                                       <div className="flex items-center gap-1.5 mb-2">
-                                        {isAudioSegment ? (
-                                          <AudiotrackOutlinedIcon className="w-4 h-4" />
-                                        ) : (
-                                          <Image className="w-4 h-6 text-indigo-600" />
-                                        )}
-                                        <span className="text-xs font-medium text-slate-600">
-                                          {isAudioSegment ? 'Answer Recording' : 'Answer Sheet Segment'}
-                                        </span>
-                                        {/* Audio has no page image to show full screen - only
-                                            offer the button for the image case. */}
-                                        {!isAudioSegment && (
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              setPopupZoomLevel(100)
-                                              setPopupImage({ url: segment.imageUrl, label: segment.label })
-                                            }}
-                                            title="View full screen"
-                                            aria-label="View full screen"
-                                            className="ml-auto inline-flex items-center gap-1 h-6 px-2 rounded-md border border-slate-200 bg-white text-[11px] font-medium text-slate-600 hover:border-teal-300 hover:text-teal-700 hover:bg-teal-50 transition-colors"
-                                          >
-                                            <Maximize2 className="w-3 h-3" />
-                                            Full screen
-                                          </button>
-                                        )}
+                                        <Image className="w-4 h-6 text-indigo-600" />
+                                        <span className="text-xs font-medium text-slate-600">Answer Script Segment</span>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setPopupZoomLevel(100)
+                                            setPopupImage({ url: segment.imageUrl, label: segment.label })
+                                          }}
+                                          title="View full screen"
+                                          aria-label="View full screen"
+                                          className="ml-auto inline-flex items-center gap-1 h-6 px-2 rounded-md border border-slate-200 bg-white text-[11px] font-medium text-slate-600 hover:border-teal-300 hover:text-teal-700 hover:bg-teal-50 transition-colors"
+                                        >
+                                          <Maximize2 className="w-3 h-3" />
+                                          Full Screen
+                                        </button>
                                       </div>
-                                      {isAudioSegment ? (
-                                        // Centred in the pane: a player is far shorter than the
-                                        // transcription beside it, so it sits in the middle rather
-                                        // than clinging to the top edge.
-                                        <div className="my-auto w-full max-w-md mx-auto rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-2 text-center">
-                                          {/* controlsList hides the browser's Download entry in the
-                                              player menu; the recording is played here, not saved. */}
-                                          <audio
-                                            src={segment.imageUrl}
-                                            controls
-                                            controlsList="nodownload noplaybackrate"
-                                            onContextMenu={(e) => e.preventDefault()}
-                                            className="w-full"
-                                          />
-                                          <p className="text-[11px] text-slate-500 truncate" title={segment.label}>{segment.label}</p>
-                                        </div>
-                                      ) : (() => {
+                                      {(() => {
                                         // "md:max-h-100" isn't a real Tailwind class (the default
                                         // scale stops at 96), so it was silently dropped and the
                                         // image rendered unconstrained at md+ widths - fixed with a
@@ -15302,38 +13467,25 @@ const OCREvaluation = ({
                                         type, so image and audio answers look the same as
                                         the video pane and the extraction review screen. */}
                                     <div className="p-3 sm:p-4">
-                                      {isEditingThis ? (
-                                        <>
-                                          <div className="flex items-center gap-1.5 mb-2">
-                                            <FileText className="w-3.5 h-3.5 text-indigo-600" />
-                                            <span className="text-xs font-medium text-slate-600">Extracted OCR Text</span>
-                                          </div>
-                                          <Textarea
-                                            value={editedSegmentOcrText}
-                                            onChange={(e) => setEditedSegmentOcrText(e.target.value)}
-                                            className="min-h-[180px] sm:min-h-[210px] md:min-h-[240px] text-xs sm:text-sm font-mono bg-white border-slate-300 resize-none"
-                                            placeholder="Enter extracted text..."
-                                          />
-                                        </>
-                                      ) : (
                                         <OcrResultTabs
+                                          ocrText={currentOcrText}
+                                          exportLabel={segment.label}
                                           transcriptionLatex={segment.ocrTranscriptionLatex}
                                           interpretation={segment.ocrInterpretation}
-                                          confidenceText={currentOcrText}
-                                          confidenceWords={segment.transcriptSegments?.flatMap(s => s.words ?? [])}
+                                          confidenceWords={getSegmentConfidenceWords(segment)}
+                                          edit={segmentEdit}
                                           ocrContent={
                                             currentOcrText ? (
                                               <pre className="text-xs sm:text-sm text-slate-700 whitespace-pre-wrap font-mono leading-relaxed bg-slate-50 p-3 rounded-lg border border-slate-200 min-h-[180px] sm:min-h-[210px] md:min-h-[240px] overflow-auto">
-                                                {currentOcrText}
+                                                {renderTextWithConfidence(currentOcrText, getSegmentConfidenceWords(segment))}
                                               </pre>
                                             ) : (
                                               <p className="text-xs text-slate-400 bg-slate-50 p-3 rounded-lg border border-dashed border-slate-200 min-h-[180px] sm:min-h-[210px] md:min-h-[240px] flex items-center justify-center text-center">
-                                                No data found
+                                                No OCR text available
                                               </p>
                                             )
                                           }
                                         />
-                                      )}
                                     </div>
                                   </>
                                 )}
@@ -15365,7 +13517,7 @@ const OCREvaluation = ({
           {standardsDialogCandidate && (() => {
             const met = standardsDialogCandidate.standardsMet?.met ?? 0
             const total = standardsDialogCandidate.standardsMet?.total ?? 0
-            const segments = standardsDialogCandidate.segmentImages || generateMockSegmentImages()
+            const segments = standardsDialogCandidate.segmentImages || []
 
             return (
               <>
@@ -15383,11 +13535,17 @@ const OCREvaluation = ({
                     </span>
                   </DialogTitle>
                   <DialogDescription className="text-xs sm:text-sm text-slate-500">
-                    Review the segmented answer-sheet regions that contributed to the standards score. Click any image to open it in fullscreen.
+                    Review the segmented answer script regions that contributed to the standards score. Click any image to view it full screen.
                   </DialogDescription>
                 </DialogHeader>
 
                 <ScrollArea className="max-h-[420px] mt-3 pr-2">
+                  {segments.length === 0 && (
+                    <div className="rounded-lg sm:rounded-xl border border-slate-200 bg-white p-6 text-center">
+                      <div className="text-sm font-medium text-slate-700">No segments available</div>
+                      <div className="mt-1 text-xs text-slate-500">No segmented images are available for this candidate.</div>
+                    </div>
+                  )}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                     {segments.map((segment) => (
                       <div
@@ -15460,7 +13618,8 @@ const OCREvaluation = ({
 
       {/* Image Popup Dialog */}
       <Dialog open={!!popupImage}>
-        <DialogContent className="max-w-[95vw] max-h-[95vh] p-0 overflow-hidden [&>button]:hidden bg-transparent">
+        <DialogContent className="max-w-[95vw] max-h-[95vh] p-0 overflow-hidden [&>button]:hidden bg-transparent" aria-describedby={undefined}>
+          <DialogTitle className="sr-only">{popupImage?.label || 'Image Preview'}</DialogTitle>
           <div className="relative w-full h-full min-h-[400px] bg-transparent flex items-center justify-center">
             {/* Top-right controls: zoom + close */}
             <div className="absolute top-4 right-4 z-10 flex items-center gap-2">
@@ -15485,7 +13644,7 @@ const OCREvaluation = ({
                   <ZoomIn className="w-3.5 h-3.5 text-slate-700" />
                 </button>
               </div>
-              <button
+              <button aria-label="Close"
                 onClick={() => {
                   setPopupImage(null)
                   setPopupZoomLevel(100)
@@ -15519,10 +13678,10 @@ const OCREvaluation = ({
                             <p className="text-sm font-semibold text-rose-700">Unable to load the mapped image</p>
                             <p className="text-xs text-slate-600 mt-2">
                               The API returned a local file path that the browser cannot access directly. Browsers block access to local
-                              files (for example, <span className="font-mono">C:\\...\\file.png</span> or <span className="font-mono">\\\\server\\share\\file.png</span>).
+                              files (for example, <span className="font-mono">C:\...\file.png</span> or <span className="font-mono">\\server\share\file.png</span>).
                             </p>
                             <p className="text-xs text-slate-600 mt-2">
-                              Please ask the backend to return an HTTP(s) URL for this image, or serve the image via an API endpoint
+                              Ask your administrator to have the backend return an HTTP(S) URL for this image, or serve the image through an API endpoint,
                               so it can be loaded in the browser.
                             </p>
                             <p className="text-xs text-slate-500 mt-3 font-mono truncate">Source: {String(raw)}</p>
@@ -15557,7 +13716,7 @@ const OCREvaluation = ({
 
       {/* Phase 1 Answer Sheets Review Dialog */}
       <Dialog open={!!phase1ReviewCandidate}>
-        <DialogContent className="max-w-[95vw] w-full h-[95vh] sm:h-[95vh] max-h-[95vh] p-0 overflow-hidden [&>button]:hidden">
+        <DialogContent className="max-w-[95vw] w-full h-[95vh] sm:h-[95vh] max-h-[95vh] p-0 overflow-hidden [&>button]:hidden" aria-describedby={undefined}>
           {/* Dialog Header */}
           <div className="flex items-center justify-between gap-2 p-2 sm:p-3 md:p-4 border-b border-slate-200 bg-white shrink-0">
             <DialogTitle className="flex items-center gap-1.5 sm:gap-2 text-slate-800 text-xs sm:text-sm md:text-base min-w-0">
@@ -15617,7 +13776,7 @@ const OCREvaluation = ({
               <TooltipProvider>
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <button
+                    <button aria-label="Close segmentation review"
                       onClick={() => {
                         phase1ActiveFetchKeyRef.current = null
                         setPhase1Loading(false)
@@ -15633,7 +13792,7 @@ const OCREvaluation = ({
                     </button>
                   </TooltipTrigger>
                   <TooltipContent side="bottom" className="text-xs py-1 px-2 bg-white border border-slate-200 rounded-md shadow-sm z-50">
-                    Close segmentation dialog
+                    Close segmentation review
                   </TooltipContent>
                 </Tooltip>
               </TooltipProvider>
@@ -15728,16 +13887,16 @@ const OCREvaluation = ({
                             ? 'bg-slate-700 text-white shadow-sm'
                             : 'bg-white text-slate-700 border border-slate-200 hover:border-slate-300'
                             }`}
-                          title="Pages to review"
+                          title="Pages to Review"
                         >
-                          To review
+                          To Review
                         </button>
                       )
                     })()}
                   </div>
                   {/* Navigation Arrows */}
                   <div className="flex items-center gap-1 shrink-0 ml-auto">
-                    <button
+                    <button aria-label="Previous question"
                       onClick={() => {
                         const newIndex = Math.max(0, activeQuestionIndex - 1)
                         setActiveQuestionIndex(newIndex)
@@ -15748,7 +13907,7 @@ const OCREvaluation = ({
                     >
                       <ChevronLeft className="w-4 h-4 text-slate-600" />
                     </button>
-                    <button
+                    <button aria-label="Next question"
                       onClick={() => {
                         const newIndex = Math.min(questions.length - 1, activeQuestionIndex + 1)
                         // Only allow navigation to next question if current question has been visited
@@ -15855,7 +14014,7 @@ const OCREvaluation = ({
                                       ? 'bg-white/20 text-white'
                                       : hasPages ? 'bg-teal-100 text-teal-700' : 'bg-amber-100 text-amber-700'
                                       }`}>
-                                      {pagePathsForQ.length} page(s)
+                                      {pagePathsForQ.length} page{pagePathsForQ.length === 1 ? '' : 's'}
                                     </span>
                                   </div>
                                 ) : (
@@ -15883,7 +14042,7 @@ const OCREvaluation = ({
                             </TooltipTrigger>
                             <TooltipContent side="right" className="max-w-xs whitespace-pre-line text-xs">
                               {standaloneMode
-                                ? `Q${index + 1} · ${pagePathsForQ.length} page(s) tagged`
+                                ? `Q${index + 1} · ${pagePathsForQ.length} page${pagePathsForQ.length === 1 ? '' : 's'} tagged`
                                 : question.text}
                             </TooltipContent>
                           </Tooltip>
@@ -15930,7 +14089,7 @@ const OCREvaluation = ({
                                   setZoomLevel(50)
                                   setPhase1ImageLoadError(false)
                                 }}
-                                title={`Pages to review - ${reviewPaths.length} page(s)`}
+                                title={`Pages to Review · ${reviewPaths.length} page${reviewPaths.length === 1 ? '' : 's'}`}
                                 className={`w-full rounded-lg transition-all ${standaloneMode ? 'px-2 py-2' : 'text-left px-2.5 lg:px-3 py-2.5 lg:py-3'} ${isReviewCurrent
                                   ? 'bg-red-700 text-white shadow-sm'
                                   : 'bg-red-50 text-slate-700 border border-slate-200 hover:border-slate-300'
@@ -15947,7 +14106,7 @@ const OCREvaluation = ({
                                       R
                                     </span>
                                     <span className={`text-[9px] lg:text-[10px] leading-none ${isReviewCurrent ? 'text-white/85' : 'text-slate-500'}`}>
-                                      {reviewPaths.length} page(s)
+                                      {reviewPaths.length} page{reviewPaths.length === 1 ? '' : 's'}
                                     </span>
                                   </div>
                                 ) : (
@@ -15960,10 +14119,10 @@ const OCREvaluation = ({
                                     </span>
                                     <div className="flex-1 min-w-0">
                                       <p className={`text-[10px] lg:text-xs leading-relaxed ${isReviewCurrent ? 'text-white/90' : 'text-slate-600'}`}>
-                                        Pages to review
+                                        Pages to Review
                                       </p>
                                       <p className={`mt-0.5 text-[10px] lg:text-xs ${isReviewCurrent ? 'text-white/70' : 'text-slate-500'}`}>
-                                        {reviewPaths.length} page(s)
+                                        {reviewPaths.length} page{reviewPaths.length === 1 ? '' : 's'}
                                       </p>
                                     </div>
                                   </div>
@@ -15981,7 +14140,7 @@ const OCREvaluation = ({
                                   setZoomLevel(50)
                                   setPhase1ImageLoadError(false)
                                 }}
-                                title={`No Question Marker - ${noqPaths.length} page(s)`}
+                                title={`No Question Marker · ${noqPaths.length} page${noqPaths.length === 1 ? '' : 's'}`}
                                 className={`w-full rounded-lg transition-all ${standaloneMode ? 'px-2 py-2' : 'text-left px-2.5 lg:px-3 py-2.5 lg:py-3'} ${isNoqCurrent
                                   ? 'bg-purple-700 text-white shadow-sm'
                                   : 'bg-purple-50 text-slate-700 border border-slate-200 hover:border-slate-300'
@@ -15997,7 +14156,7 @@ const OCREvaluation = ({
                                       NQ
                                     </span>
                                     <span className={`text-[9px] lg:text-[10px] leading-none ${isNoqCurrent ? 'text-white/85' : 'text-slate-500'}`}>
-                                      {noqPaths.length} page(s)
+                                      {noqPaths.length} page{noqPaths.length === 1 ? '' : 's'}
                                     </span>
                                   </div>
                                 ) : (
@@ -16013,7 +14172,7 @@ const OCREvaluation = ({
                                         No Question Marker
                                       </p>
                                       <p className={`mt-0.5 text-[10px] lg:text-xs ${isNoqCurrent ? 'text-white/70' : 'text-slate-500'}`}>
-                                        {noqPaths.length} page(s)
+                                        {noqPaths.length} page{noqPaths.length === 1 ? '' : 's'}
                                       </p>
                                     </div>
                                   </div>
@@ -16077,7 +14236,7 @@ const OCREvaluation = ({
                                           onChange={(e) => updateRepositionSelection(idx, e.target.value)}
                                           className="h-8 sm:h-9 px-2 border border-slate-200 rounded w-full text-sm"
                                         >
-                                          <option value="">Select page</option>
+                                          <option value="">Select a page</option>
                                           {allPageOptions.map(opt => (
                                             <option key={opt.value} value={opt.value} title={String((opt as any).title ?? opt.label)}>{opt.label}</option>
                                           ))}
@@ -16102,7 +14261,7 @@ const OCREvaluation = ({
                                         return (
                                           <div className="flex items-center gap-2 text-xs flex-wrap">
                                             <span className="text-slate-500">
-                                              Assigned to {owners.map(o => String(o) === 'pages_to_review' ? 'Pages to review' : `Q${o}`).join(', ')}
+                                              Assigned to {owners.map(o => String(o) === 'pages_to_review' ? 'Pages to Review' : `Q${o}`).join(', ')}
                                             </span>
                                             {owners.includes(String(currentQuestionKey)) && (
                                               <TooltipProvider>
@@ -16155,7 +14314,7 @@ const OCREvaluation = ({
                         <div className="flex-1 min-w-0 space-y-1.5 sm:space-y-2">
                           {phase1ViewMode === 'pages_to_review' ? (
                             <p className="text-[11px] sm:text-xs md:text-sm text-slate-800 leading-relaxed font-medium">
-                              Pages to review
+                              Pages to Review
                             </p>
                           ) : phase1ViewMode === 'noqMarker' ? (
                             <p className="text-[11px] sm:text-xs md:text-sm text-slate-800 leading-relaxed font-medium">
@@ -16273,7 +14432,7 @@ const OCREvaluation = ({
                                 title="View full screen"
                               >
                                 <Maximize2 className="w-3 h-3 sm:mr-1" />
-                                <span className="hidden sm:inline">Fit</span>
+                                <span className="hidden sm:inline">Expand</span>
                               </Button>
                             </div>
 
@@ -16289,7 +14448,7 @@ const OCREvaluation = ({
                                           className={`inline-flex ${prevDisabled ? 'cursor-not-allowed opacity-60' : ''}`}
                                           aria-disabled={prevDisabled}
                                         >
-                                          <Button
+                                          <Button aria-label="Previous page"
                                             variant="outline"
                                             size="sm"
                                             onClick={() => {
@@ -16320,7 +14479,7 @@ const OCREvaluation = ({
                                           className={`inline-flex ${nextDisabled ? 'cursor-not-allowed opacity-60' : ''}`}
                                           aria-disabled={nextDisabled}
                                         >
-                                          <Button
+                                          <Button aria-label="Next page"
                                             variant="outline"
                                             size="sm"
                                             onClick={() => {
@@ -16353,8 +14512,8 @@ const OCREvaluation = ({
                                     <div className="flex items-start gap-3">
                                       <AlertTriangle className="w-5 h-5 text-orange-600 shrink-0 mt-0.5" />
                                       <div>
-                                        <p className="text-base font-semibold text-orange-800">Not answered / Not tagged</p>
-                                        <p className="mt-0.5 text-sm text-orange-700">No pages mapped for this question.</p>
+                                        <p className="text-base font-semibold text-orange-800">Not answered or not tagged</p>
+                                        <p className="mt-0.5 text-sm text-orange-700">No pages are mapped to this question.</p>
                                       </div>
                                     </div>
                                   </div>
@@ -16384,7 +14543,7 @@ const OCREvaluation = ({
                                   {answerSheets.length > 0 && answerSheets[activeAnswerSheetIndex]?.imageUrl ? (
                                     <img
                                       src={answerSheets[activeAnswerSheetIndex]?.imageUrl}
-                                      alt={`Answer sheet page ${activeAnswerSheetIndex + 1}`}
+                                      alt={`Answer script page ${activeAnswerSheetIndex + 1}`}
                                       className="object-contain transition-[width] duration-200"
                                       style={{
                                         width: `${zoomLevel}%`,
@@ -16523,7 +14682,7 @@ const OCREvaluation = ({
                                               moveImageToPagesToReview(String(sheet.sourcePath))
                                             }}
                                             className={`absolute -top-1 -right-1 h-5 w-5 rounded-full bg-white border border-slate-200 shadow flex items-center justify-center hover:bg-rose-50 hover:border-rose-200`}
-                                            aria-label="Move to pages to review"
+                                            aria-label="Move to Pages to Review"
                                           >
                                             <X className="h-3 w-3 text-rose-600" />
                                           </button>
@@ -16559,7 +14718,7 @@ const OCREvaluation = ({
             <TooltipProvider>
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <button
+                  <button aria-label="Close"
                     onClick={() => setShowBlankPagesDialog(false)}
                     className="absolute top-3 right-3 w-7 h-7 flex items-center justify-center rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-all"
                   >
@@ -16603,14 +14762,14 @@ const OCREvaluation = ({
                                   e.stopPropagation()
                                   moveBlankPageToReview(path)
                                 }}
-                                aria-label={`Move blank page ${pageNum} to pages to review`}
+                                aria-label={`Move blank page ${pageNum} to Pages to Review`}
                                 className="absolute right-1.5 top-1.5 z-20 inline-flex items-center justify-center h-6 w-6 rounded-full bg-white/95 border border-slate-200 text-slate-500 hover:text-red-600 hover:border-red-300 shadow-sm transition-colors"
                               >
                                 <X className="w-3.5 h-3.5" />
                               </button>
                             </TooltipTrigger>
                             <TooltipContent side="top" className="text-xs py-1 px-2 bg-white text-slate-800 border border-slate-200 rounded-md shadow-sm z-50">
-                              Not blank - move to Pages to Review
+                              Not blank? Move to Pages to Review
                             </TooltipContent>
                           </Tooltip>
                         </TooltipProvider>
@@ -16692,12 +14851,12 @@ const OCREvaluation = ({
           }
         }}
       >
-        <DialogContent className="max-w-[95vw] w-full h-[95vh] sm:h-[95vh] max-h-[95vh] p-0 overflow-hidden [&>button]:hidden">
+        <DialogContent className="max-w-[95vw] w-full h-[95vh] sm:h-[95vh] max-h-[95vh] p-0 overflow-hidden [&>button]:hidden" aria-describedby={undefined}>
           {/* Dialog Header */}
           <div className="flex items-center justify-between gap-2 p-2 sm:p-3 md:p-4 border-b border-slate-200 bg-white shrink-0">
             <DialogTitle className="flex items-center gap-1.5 sm:gap-2 text-slate-800 text-xs sm:text-sm md:text-base min-w-0">
               <Award className="w-4 h-4 sm:w-5 sm:h-5 text-teal-600 shrink-0" />
-              <span className="truncate">Evaluation Preview </span>
+              <span className="truncate">Evaluation Preview</span>
             </DialogTitle>
             <div className="flex items-center gap-1.5 sm:gap-2 md:gap-4 shrink-0">
               {/* Info Button with rubric from question-list for the active question */}
@@ -16725,7 +14884,7 @@ const OCREvaluation = ({
                           <div className="flex justify-between">
                             <span className="text-slate-500">Status:</span>
                             <span className={raw ? 'font-medium text-emerald-700' : 'font-medium text-red-700'}>
-                              {raw ? 'Available' : 'Data not found'}
+                              {raw ? 'Available' : 'Not available'}
                             </span>
                           </div>
                           <div className="flex justify-between">
@@ -16888,6 +15047,12 @@ const OCREvaluation = ({
                     return `Total: ${maxTotal} marks`
                   })()}
                 </span>
+                {/* Live-evaluation Agent agreement light: only when the evaluation
+                    carries reevaluation_agentscore (the agent was on). */}
+                {(() => {
+                  const agentScore = readAgentScore(evaluationProcessData)
+                  return agentScore ? <AgentAgreementLight score={agentScore} /> : null
+                })()}
               </div>
               <TooltipProvider>
                 <Tooltip>
@@ -16907,7 +15072,7 @@ const OCREvaluation = ({
                         className="px-2 sm:px-3 md:px-6 h-7 sm:h-8 text-[10px] sm:text-xs md:text-sm border-amber-300 bg-amber-50 hover:bg-amber-100 hover:text-amber-700 text-amber-700 font-medium disabled:opacity-60 disabled:hover:bg-amber-50 disabled:hover:text-amber-700 disabled:pointer-events-none disabled:cursor-not-allowed"
                       >
                         <RotateCcw className="w-3 h-3 sm:w-4 sm:h-4 mr-1" />
-                        <span className="hidden sm:inline">Re-evaluate all</span>
+                        <span className="hidden sm:inline">Re-evaluate All</span>
                       </Button>
                     </span>
                   </TooltipTrigger>
@@ -16921,7 +15086,7 @@ const OCREvaluation = ({
               <TooltipProvider>
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <button
+                    <button aria-label="Close evaluation review"
                       onClick={() => {
                         void closeEvaluationReviewDialogAndRefresh()
                       }}
@@ -16931,7 +15096,7 @@ const OCREvaluation = ({
                     </button>
                   </TooltipTrigger>
                   <TooltipContent side="bottom" className="text-xs py-1 px-2 bg-white border border-slate-200 rounded-md shadow-sm z-50">
-                    Close evaluation review dialog
+                    Close evaluation review
                   </TooltipContent>
                 </Tooltip>
               </TooltipProvider>
@@ -16997,7 +15162,7 @@ const OCREvaluation = ({
                   </div>
                   {/* Navigation Arrows */}
                   <div className="flex items-center gap-1 shrink-0 ml-auto">
-                    <button
+                    <button aria-label="Previous question"
                       onClick={() => {
                         const newIndex = Math.max(0, evalActiveQuestionIndex - 1)
                         setEvalActiveQuestionIndex(newIndex)
@@ -17008,7 +15173,7 @@ const OCREvaluation = ({
                     >
                       <ChevronLeft className="w-4 h-4 text-slate-600" />
                     </button>
-                    <button
+                    <button aria-label="Next question"
                       onClick={() => {
                         const newIndex = Math.min(questions.length - 1, evalActiveQuestionIndex + 1)
                         // Only allow navigation to next question if current question has been visited
@@ -17028,10 +15193,10 @@ const OCREvaluation = ({
 
               <div className="flex flex-1 min-h-0">
                 {/* Desktop: Left Sidebar Question List */}
-                <div className={`hidden md:flex ${standaloneMode ? 'w-16 lg:w-20' : 'w-64 lg:w-72'} border-r border-slate-200 bg-slate-50 flex-col shrink-0 transition-all duration-300`}>
-                  <div className={`px-3 lg:px-4 py-2.5 lg:py-3 border-b border-slate-200 bg-white shrink-0 flex flex-col ${standaloneMode ? 'items-center' : ''}`}>
-                    {!standaloneMode && <h4 className="text-xs lg:text-sm font-semibold text-slate-700">Questions</h4>}
-                    <p className={`text-[10px] lg:text-xs text-slate-500 mt-0.5 ${standaloneMode ? 'text-center' : ''}`}>{questions.length} Qs</p>
+                <div className={`hidden md:flex ${isGenericSubject ? 'w-16 lg:w-20' : 'w-64 lg:w-72'} border-r border-slate-200 bg-slate-50 flex-col shrink-0 transition-all duration-300`}>
+                  <div className={`px-3 lg:px-4 py-2.5 lg:py-3 border-b border-slate-200 bg-white shrink-0 flex flex-col ${isGenericSubject ? 'items-center' : ''}`}>
+                    {!isGenericSubject && <h4 className="text-xs lg:text-sm font-semibold text-slate-700">Questions</h4>}
+                    <p className={`text-[10px] lg:text-xs text-slate-500 mt-0.5 ${isGenericSubject ? 'text-center' : ''}`}>{questions.length} Qs</p>
                     <div className="mt-2 h-1.5 bg-slate-200 rounded-full overflow-hidden">
                       <div
                         className="h-full bg-teal-500 transition-all duration-300"
@@ -17096,7 +15261,7 @@ const OCREvaluation = ({
                                         question.id
                                       )}
                                     </span>
-                                    {!standaloneMode && (
+                                    {!isGenericSubject && (
                                       <p className={`text-[10px] lg:text-xs leading-relaxed line-clamp-2 ${isCurrentQuestion ? 'text-white font-medium' : 'text-slate-900'}`}>
                                         {question.text}
                                       </p>
@@ -17105,7 +15270,7 @@ const OCREvaluation = ({
                                 </button>
                               </TooltipTrigger>
                               <TooltipContent side="right" className="max-w-xs whitespace-pre-line text-xs">
-                                {standaloneMode ? `Q${index + 1}` : question.text}
+                                {isGenericSubject ? `Q${index + 1}` : question.text}
                               </TooltipContent>
                             </Tooltip>
 
@@ -17267,7 +15432,7 @@ const OCREvaluation = ({
                                   variant="outline"
                                   onClick={openEditOcrDialog}
                                   className="h-7 px-2 text-[10px] sm:text-xs border-teal-300 bg-teal-50 hover:bg-teal-100 hover:text-teal-700 text-teal-700 font-medium"
-                                  title="Edit OCR extracted text for this question and re-evaluate"
+                                  title="Edit the extracted OCR text for this question and re-evaluate"
                                 >
                                   <Edit3 className="w-3 h-3 mr-1" />
                                   Edit OCR
@@ -17289,7 +15454,7 @@ const OCREvaluation = ({
                                     className="h-7 px-2 text-[10px] sm:text-xs border-amber-300 bg-amber-50 hover:bg-amber-100 hover:text-amber-700 text-amber-700 font-medium disabled:opacity-60 disabled:hover:bg-amber-50 disabled:hover:text-amber-700 disabled:pointer-events-none disabled:cursor-not-allowed"
                                   >
                                     <RotateCcw className="w-3 h-3 mr-1" />
-                                    Re-evaluate Q
+                                    Re-evaluate Question
                                   </Button>
                                 </span>
                               )}
@@ -17355,7 +15520,7 @@ const OCREvaluation = ({
                                           <TooltipProvider>
                                             <Tooltip>
                                               <TooltipTrigger asChild>
-                                                <button
+                                                <button aria-label="Close"
                                                   type="button"
                                                   onClick={() => setShowManualMarkingHeaderPopover(false)}
                                                   className="text-slate-400 hover:text-slate-700 bg-slate-50 hover:bg-slate-100 rounded-full p-1 transition-all"
@@ -17421,7 +15586,7 @@ const OCREvaluation = ({
                                 <span className="text-[10px] sm:text-xs md:text-sm font-bold">Q{activeQuestion?.id}</span>
                               </div>
                               <div className="space-y-1 flex-1 min-w-0">
-                                {!standaloneMode && (
+                                {!isGenericSubject && (
                                   <>
                                     {activeQuestion?.parts && activeQuestion.parts.length > 0 ? (
                                       <div className="space-y-1">
@@ -17468,8 +15633,8 @@ const OCREvaluation = ({
                                   <div className="flex items-start gap-3">
                                     <AlertTriangle className="w-5 h-5 text-orange-600 shrink-0 mt-0.5" />
                                     <div>
-                                      <p className="text-base font-semibold text-orange-800">Not answered / Not tagged</p>
-                                      <p className="mt-0.5 text-sm text-orange-700">No pages mapped for this question.</p>
+                                      <p className="text-base font-semibold text-orange-800">Not answered or not tagged</p>
+                                      <p className="mt-0.5 text-sm text-orange-700">No pages are mapped to this question.</p>
                                     </div>
                                   </div>
                                 </div>
@@ -17478,7 +15643,7 @@ const OCREvaluation = ({
                                   <div className="flex items-start gap-3">
                                     <AlertTriangle className="w-5 h-5 text-orange-600 shrink-0 mt-0.5" />
                                     <div>
-                                      <p className="text-base font-semibold text-orange-800">Data not found</p>
+                                      <p className="text-base font-semibold text-orange-800">No evaluation data</p>
                                       <p className="mt-0.5 text-sm text-orange-700">No evaluation data is available for this question.</p>
                                     </div>
                                   </div>
@@ -17570,7 +15735,7 @@ const OCREvaluation = ({
                                                           setPendingScoresMap(prev => ({ ...prev, [qid]: val }))
                                                           setManualMarkingErrors(prev => ({
                                                             ...prev,
-                                                            [mainInputKey]: `Entered marks (${n}) cannot exceed max marks (${maxScore}).`,
+                                                            [mainInputKey]: `Marks (${n}) cannot exceed the maximum of ${maxScore}.`,
                                                           }))
                                                           return
                                                         }
@@ -17604,8 +15769,8 @@ const OCREvaluation = ({
                                                 <TooltipContent side="bottom" className="text-xs py-1 px-2 max-w-xs">
                                                   {hasSubQuestions
                                                     ? (derivedExceedsMax
-                                                      ? `Sum of sub-question marks (${derivedScoreFromSubs ?? 0}) exceeds max marks (${activeQuestion?.maxScore ?? ''}). Reduce sub-question marks.`
-                                                      : 'Score is derived from sub-questions. Edit sub-question marks below.')
+                                                      ? `The sum of sub-question marks (${derivedScoreFromSubs ?? 0}) exceeds the maximum of ${activeQuestion?.maxScore ?? ''}. Reduce the sub-question marks.`
+                                                      : 'The score is calculated from the sub-questions. Edit the sub-question marks below.')
                                                     : (mainError || `Enter marks between 0 and ${activeQuestion?.maxScore ?? ''}.`)}
                                                 </TooltipContent>
                                               </Tooltip>
@@ -17635,7 +15800,7 @@ const OCREvaluation = ({
                                                 setSaveConfirmComment('')
                                                 setShowSaveConfirmDialog(true)
                                               } else {
-                                                toast.error(`Please enter a value between 0 and ${maxScore}`)
+                                                toast.error(`Enter a value between 0 and ${maxScore}.`)
                                               }
                                             }}
                                             disabled={hasSubQuestions
@@ -17662,7 +15827,7 @@ const OCREvaluation = ({
                                   <DialogHeader>
                                     <DialogTitle className="flex items-center gap-2 text-base">
                                       <Award className="w-5 h-5 text-teal-600 shrink-0" />
-                                      Confirm Score Update
+                                      Update Score?
                                     </DialogTitle>
                                     <DialogDescription className="sr-only">
                                       Review the score change and optionally add a comment before confirming.
@@ -17729,7 +15894,7 @@ const OCREvaluation = ({
                                   {pendingSaveScore === 0 && (previousSaveScore ?? 0) === 0 && (
                                     <p className="text-xs text-amber-600 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 flex items-center gap-1.5">
                                       <span>⚠️</span>
-                                      <span>Score is already 0. Please enter a score before saving.</span>
+                                      <span>The score is already 0. Enter a different score before saving.</span>
                                     </p>
                                   )}
 
@@ -17904,8 +16069,16 @@ const OCREvaluation = ({
                                           let newTotal = 0;
                                           try {
                                             const orgCode = sessionStorage.getItem('orgCode') || sessionStorage.getItem('orgcode') || 'ICMELIVE';
-                                            const custCode = sessionStorage.getItem('custCode') || 'ICME';
-                                            const configApiUrl = `${API_BASE1}/get-config-info?OrgCode=${orgCode}&CustCode=${custCode}&AppCode=AImarking`;
+                                            const custCode = sessionStorage.getItem('custCode') || CUST_CODE;
+                                            // Scope to the exact year+cycle, same as fetchConfig.
+                                            const recomputeYearCode = sessionStorage.getItem('yearcode') || sessionStorage.getItem('yearCode') || '';
+                                            const recomputeCycleTypeId = sessionStorage.getItem('cycletypeid') || sessionStorage.getItem('cycleTypeId') || '';
+                                            const recomputeCycleCode = sessionStorage.getItem('cyclecode') || sessionStorage.getItem('cycleCode') || '';
+                                            const recomputeConfigParams = new URLSearchParams({ OrgCode: orgCode, CustCode: custCode, AppCode: 'AImarking' });
+                                            if (recomputeYearCode) recomputeConfigParams.set('YearCode', recomputeYearCode);
+                                            if (recomputeCycleTypeId) recomputeConfigParams.set('CycleTypeId', recomputeCycleTypeId);
+                                            if (recomputeCycleCode) recomputeConfigParams.set('CycleCode', recomputeCycleCode);
+                                            const configApiUrl = `${API_BASE1}/get-config-info?${recomputeConfigParams.toString()}`;
                                             const configRes = await fetch(configApiUrl, { cache: 'no-store' });
                                             let rawConfig = await configRes.json();
                                             let unwrappedConfig = rawConfig;
@@ -18138,7 +16311,7 @@ const OCREvaluation = ({
                                             await fetchProcessDataForCandidate(evaluationReviewCandidate, 3)
                                           } catch (e) {
                                             console.error('Failed to persist evaluation score', e)
-                                            toast.error('Failed to save evaluation score to server. Please try again.')
+                                            toast.error('Unable to save the evaluation score. Please try again.')
                                           } finally {
                                             setEvaluationScoreSaving(false)
                                           }
@@ -18171,7 +16344,7 @@ const OCREvaluation = ({
                                       }}
                                       className="bg-teal-600 hover:bg-teal-700 text-white disabled:opacity-50 disabled:cursor-not-allowed"
                                     >
-                                      Confirm &amp; Save
+                                      Update Score
                                     </Button>
                                   </DialogFooter>
                                 </DialogContent>
@@ -18253,7 +16426,7 @@ const OCREvaluation = ({
                                             <div className="flex items-center justify-between gap-3">
                                               <div className="flex items-center gap-2">
                                                 <ListChecks className="w-4 h-4 text-teal-600" />
-                                                <p className="text-xs sm:text-sm font-semibold text-teal-800">Sub-question breakdown</p>
+                                                <p className="text-xs sm:text-sm font-semibold text-teal-800">Sub-question Breakdown</p>
                                               </div>
                                               <div className="inline-flex items-center gap-1.5 text-[10px] sm:text-xs font-semibold text-teal-700">
                                                 <span>{evalSubQuestionsOpen ? 'Collapse' : 'Expand'}</span>
@@ -18379,7 +16552,7 @@ const OCREvaluation = ({
                                                                 }
                                                                 if (n > max) {
                                                                   setPendingSubScoresMap(prev => ({ ...prev, [subPendingKey]: val }))
-                                                                  setManualMarkingErrors(prev => ({ ...prev, [subPendingKey]: `Entered marks (${n}) cannot exceed max marks (${max}).` }))
+                                                                  setManualMarkingErrors(prev => ({ ...prev, [subPendingKey]: `Marks (${n}) cannot exceed the maximum of ${max}.` }))
                                                                   return
                                                                 }
                                                                 setPendingSubScoresMap(prev => ({ ...prev, [subPendingKey]: val }))
@@ -18410,7 +16583,7 @@ const OCREvaluation = ({
                                                           </TooltipTrigger>
                                                           <TooltipContent side="bottom" className="text-xs py-1 px-2 max-w-xs">
                                                             {hasNested
-                                                              ? 'Score is derived from nested parts below.'
+                                                              ? 'The score is calculated from the nested parts below.'
                                                               : (subError || `Enter marks between 0 and ${Number.isFinite(marksMax) && marksMax > 0 ? marksMax : '-'}.`)}
                                                           </TooltipContent>
                                                         </Tooltip>
@@ -18433,7 +16606,7 @@ const OCREvaluation = ({
                                                 <div className="rounded-md border border-slate-200 bg-white p-3">
                                                   <div className="flex items-center gap-2 mb-2">
                                                     <ListChecks className="w-4 h-4 text-emerald-600" />
-                                                    <p className="text-xs font-semibold text-slate-800">Keypoints</p>
+                                                    <p className="text-xs font-semibold text-slate-800">Key Points</p>
                                                   </div>
                                                   {kp.length > 0 ? (
                                                     <ul className="space-y-1.5">
@@ -18445,7 +16618,7 @@ const OCREvaluation = ({
                                                       ))}
                                                     </ul>
                                                   ) : (
-                                                    <p className="text-xs sm:text-sm text-slate-500">No keypoints found.</p>
+                                                    <p className="text-xs sm:text-sm text-slate-500">No key points found.</p>
                                                   )}
                                                 </div>
                                                 <div className="rounded-md border border-slate-200 bg-white p-3">
@@ -18577,12 +16750,12 @@ const OCREvaluation = ({
                                                                   }
                                                                   if (n < 0) {
                                                                     setPendingSubScoresMap(prev => ({ ...prev, [nestedPendingKey]: val }))
-                                                                    setManualMarkingErrors(prev => ({ ...prev, [nestedPendingKey]: 'Cannot be negative.' }))
+                                                                    setManualMarkingErrors(prev => ({ ...prev, [nestedPendingKey]: 'Marks cannot be negative.' }))
                                                                     return
                                                                   }
                                                                   if (n > max) {
                                                                     setPendingSubScoresMap(prev => ({ ...prev, [nestedPendingKey]: val }))
-                                                                    setManualMarkingErrors(prev => ({ ...prev, [nestedPendingKey]: `Cannot exceed ${max}.` }))
+                                                                    setManualMarkingErrors(prev => ({ ...prev, [nestedPendingKey]: `Marks cannot exceed ${max}.` }))
                                                                     return
                                                                   }
                                                                   setPendingSubScoresMap(prev => ({ ...prev, [nestedPendingKey]: val }))
@@ -18625,7 +16798,7 @@ const OCREvaluation = ({
                                                         <div className="rounded-md border border-slate-200 bg-white p-2.5">
                                                           <div className="flex items-center gap-1.5 mb-1.5">
                                                             <ListChecks className="w-3.5 h-3.5 text-emerald-600" />
-                                                            <p className="text-[11px] font-semibold text-slate-800">Keypoints</p>
+                                                            <p className="text-[11px] font-semibold text-slate-800">Key Points</p>
                                                           </div>
                                                           {nKp.length > 0 ? (
                                                             <ul className="space-y-1">
@@ -18637,7 +16810,7 @@ const OCREvaluation = ({
                                                               ))}
                                                             </ul>
                                                           ) : (
-                                                            <p className="text-[11px] text-slate-500">No keypoints found.</p>
+                                                            <p className="text-[11px] text-slate-500">No key points found.</p>
                                                           )}
                                                         </div>
                                                         {/* Missing Items */}
@@ -18710,27 +16883,30 @@ const OCREvaluation = ({
                                       <FileText className="w-4 h-4 text-indigo-600" />
                                       <h3 className="text-xs sm:text-sm font-semibold text-slate-800">OCR Data</h3>
                                     </div>
-                                    {isEvaluationOnly && (
-                                      <Button
-                                        type="button"
-                                        size="sm"
-                                        variant="outline"
-                                        onClick={openEditOcrDialog}
-                                        className="h-6 px-2 text-[10px] sm:text-xs border-indigo-200 bg-white hover:bg-indigo-50 text-indigo-700 font-medium"
-                                        title="Edit OCR text for this question"
-                                      >
-                                        <Edit3 className="w-3 h-3 mr-1" />
-                                        Edit OCR
-                                      </Button>
-                                    )}
+                                    {/* No Edit OCR here: the review header's Edit OCR button
+                                        opens the same dialog for the active question. */}
                                   </div>
                                   <div className="p-3 sm:p-4">
-                                    {evalData?.extractedInfo ? (
+                                    {evalData?.recordings && evalData.recordings.length > 0 ? (
+                                      // Audio / video answer: sentence by sentence with
+                                      // times and speakers (Speaker A, Speaker B ...).
+                                      <div className="space-y-3">
+                                        {evalData.recordings.map(recording => (
+                                          <TimedTranscript
+                                            key={recording.key}
+                                            recording={recording}
+                                            showFileName={evalData.recordings!.length > 1}
+                                          />
+                                        ))}
+                                      </div>
+                                    ) : evalData?.extractedInfo && stripStruckText(evalData.extractedInfo).trim() ? (
+                                      // Crossed-out (~~struck~~) words are not part of the answer
+                                      // and were not marked, so they are not shown either.
                                       <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                                        {evalData.extractedInfo}
+                                        {stripStruckText(evalData.extractedInfo)}
                                       </p>
                                     ) : (
-                                      <p className="text-xs sm:text-sm text-red-600 font-semibold">Data not found</p>
+                                      <p className="text-xs sm:text-sm text-red-600 font-semibold">No OCR data available</p>
                                     )}
                                   </div>
                                 </div>
@@ -18739,14 +16915,14 @@ const OCREvaluation = ({
                                 <div className="rounded-lg sm:rounded-xl border border-slate-200 bg-white overflow-hidden">
                                   <div className="px-3 sm:px-4 py-2.5 sm:py-3 bg-emerald-50 border-b border-slate-200 flex items-center gap-2">
                                     <ListChecks className="w-4 h-4 text-emerald-600" />
-                                    <h3 className="text-xs sm:text-sm font-semibold text-slate-800">Keypoints</h3>
+                                    <h3 className="text-xs sm:text-sm font-semibold text-slate-800">Key Points</h3>
                                   </div>
                                   <div className="p-3 sm:p-4">
                                     <ul className="space-y-2">
                                       {!evalData ? (
                                         <li className="flex items-start gap-2 text-xs sm:text-sm text-red-600 font-semibold">
                                           <X className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
-                                          <span>Data not found</span>
+                                          <span>No data available</span>
                                         </li>
                                       ) : (() => {
                                         const nonEmpty = Array.isArray(evalData.keypoints)
@@ -18755,7 +16931,7 @@ const OCREvaluation = ({
                                         return nonEmpty.length === 0 ? (
                                           <li className="flex items-start gap-2 text-xs sm:text-sm text-red-600 font-semibold">
                                             <X className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
-                                            <span>No Key Points Found!</span>
+                                            <span>No key points found</span>
                                           </li>
                                         ) : (
                                           nonEmpty.map((point: string, index: number) => (
@@ -18781,7 +16957,7 @@ const OCREvaluation = ({
                                       {!evalData ? (
                                         <li className="flex items-start gap-2 text-xs sm:text-sm text-red-600 font-semibold">
                                           <X className="w-4 h-4 text-red-500 shrink-0 mt-0.5" />
-                                          <span>Data not found</span>
+                                          <span>No data available</span>
                                         </li>
                                       ) : evalData.missing.length === 0 ? (
                                         <li className="flex items-start gap-2 text-xs sm:text-sm text-slate-500">
@@ -18810,7 +16986,7 @@ const OCREvaluation = ({
                                     <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
                                       {evalData?.rational && evalData.rational.trim()
                                         ? evalData.rational
-                                        : <span className="text-red-600 font-semibold">Data not found</span>}
+                                        : <span className="text-red-600 font-semibold">No rationale available</span>}
                                     </p>
                                   </div>
                                 </div>
@@ -18833,7 +17009,7 @@ const OCREvaluation = ({
                                         </Button> */}
                                       </TooltipTrigger>
                                       <TooltipContent side="top" className="text-xs py-1 px-2">
-                                        Close evaluation review dialog
+                                        Close evaluation review
                                       </TooltipContent>
                                     </Tooltip>
                                   </TooltipProvider>
@@ -19007,7 +17183,7 @@ const OCREvaluation = ({
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2 text-slate-900">
               <AlertTriangle className="h-5 w-5 text-rose-600" />
-              Delete selected candidate{pendingDeleteCandidates.length === 1 ? '' : 's'}?
+              Delete Selected Candidate{pendingDeleteCandidates.length === 1 ? '' : 's'}?
             </AlertDialogTitle>
             <AlertDialogDescription className="text-slate-600">
               This action cannot be undone. It will permanently delete{' '}
@@ -19072,7 +17248,7 @@ const OCREvaluation = ({
       <Dialog open={showDownloadDeleteInfoDialog} onOpenChange={setShowDownloadDeleteInfoDialog}>
         <DialogContent className="sm:max-w-lg" onPointerDownOutside={(e) => { e.preventDefault() }}>
           <DialogHeader>
-            <DialogTitle>Download & Delete rules</DialogTitle>
+            <DialogTitle>Download and Delete Rules</DialogTitle>
             <DialogDescription>
               Guidelines for deleting or exporting candidate files from this workspace.
             </DialogDescription>
@@ -19082,15 +17258,15 @@ const OCREvaluation = ({
             <div className="flex items-start gap-3">
               <AlertCircle className="w-5 h-5 text-amber-500 mt-1" />
               <div>
-                <div className="font-semibold">Delete candidate files</div>
-                <div className="text-sm text-slate-600">Delete the candidate records if all stages are completed but approval has not been granted.</div>
+                <div className="font-semibold">Delete Candidate Files</div>
+                <div className="text-sm text-slate-600">Candidate records can be deleted when all stages are complete but approval has not been granted.</div>
               </div>
             </div>
 
             <div className="flex items-start gap-3">
               <Check className="w-5 h-5 text-green-600 mt-1" />
               <div>
-                <div className="font-semibold">Export marks</div>
+                <div className="font-semibold">Export Marks</div>
                 <div className="text-sm text-slate-600">You can export candidate marks only if the candidate has been evaluated or approved.</div>
               </div>
             </div>
@@ -19108,10 +17284,10 @@ const OCREvaluation = ({
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-slate-800">
               <RotateCcw className="w-5 h-5 text-teal-600" />
-              Confirm Cancle
+              Cancel and Start Over?
             </DialogTitle>
             <DialogDescription className="text-slate-600 pt-2">
-              Are you sure you want to Cancle? This will clear all current candidate data and evaluation progress.
+              This will clear all current candidate data and evaluation progress.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="flex-col sm:flex-row gap-2 sm:gap-0 pt-4">
@@ -19126,7 +17302,7 @@ const OCREvaluation = ({
               onClick={handleReuploadConfirm}
               className="w-full sm:w-auto bg-teal-600 hover:bg-teal-700 text-white"
             >
-              Yes, Cancle
+              Start Over
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -19171,7 +17347,7 @@ const OCREvaluation = ({
                 </div>
               </div>
               <p className="text-xs text-slate-500 text-center">
-                Click "OK" to proceed with the evaluation or "Cancel" to discard the upload.
+                Click "Confirm Upload" to proceed with the evaluation, or "Cancel" to discard the upload.
               </p>
             </div>
           )}
@@ -19188,7 +17364,7 @@ const OCREvaluation = ({
               onClick={handleUploadConfirm}
               className="w-full sm:w-auto bg-teal-600 hover:bg-teal-700 text-white"
             >
-              OK
+              Confirm Upload
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -19300,7 +17476,7 @@ const OCREvaluation = ({
                   Edit OCR Text
                 </DialogTitle>
                 <DialogDescription className="text-slate-500">
-                  Correct the OCR-extracted text for this question and re-evaluate only this question.
+                  Correct the extracted OCR text for this question, then re-evaluate this question only.
                 </DialogDescription>
               </DialogHeader>
 
@@ -19328,12 +17504,12 @@ const OCREvaluation = ({
                   <Textarea
                     value={editOcrText}
                     onChange={(e) => setEditOcrText(e.target.value)}
-                    placeholder="Enter or modify the OCR extracted text for this question..."
+                    placeholder="Enter or edit the extracted OCR text for this question..."
                     className="min-h-[180px] text-xs sm:text-sm font-mono leading-relaxed resize-y"
                     disabled={editOcrSubmitting}
                   />
                   <p className="text-xs text-slate-400">
-                    Modifying this text updates the answer transcription for Question {editOcrQuestionId ?? (evalActiveQuestionIndex + 1)}. Clicking Re-evaluate will save the text and re-evaluate only this question.
+                    Editing this text updates the answer transcription for Question {editOcrQuestionId ?? (evalActiveQuestionIndex + 1)}. Click Re-evaluate to save the text and re-evaluate this question only.
                   </p>
                 </div>
               </div>
@@ -19384,9 +17560,9 @@ const OCREvaluation = ({
             <div className="mx-auto w-12 h-12 sm:w-14 sm:h-14 bg-gradient-to-br from-emerald-500 to-teal-500 rounded-full flex items-center justify-center mb-3">
               <CheckCircle className="w-6 h-6 sm:w-7 sm:h-7 text-white" />
             </div>
-            <DialogTitle className="text-center text-lg sm:text-xl">Files Added Successfully</DialogTitle>
+            <DialogTitle className="text-center text-lg sm:text-xl">Files Added</DialogTitle>
             <DialogDescription className="text-center text-slate-500 text-sm">
-              Your files have been added to the workspace
+              Your files have been added to the workspace.
             </DialogDescription>
           </DialogHeader>
 
@@ -19496,18 +17672,18 @@ const OCREvaluation = ({
         >
           <DialogHeader className="px-6 py-4 border-b border-slate-200 shrink-0 relative">
             <DialogTitle className="text-lg font-semibold text-slate-900 pr-10">
-              {questionFlowMode === 'images' ? 'Upload Images per Question' : 'Enter OCR Text per Question'}
+              {questionFlowMode === 'images' ? `Upload ${uploadCategoryNoun} per Question` : 'Enter OCR Text per Question'}
             </DialogTitle>
             <DialogDescription className="text-sm text-slate-500 pr-10">
               {questionFlowMode === 'images'
-                ? 'Select a question, then upload its image. Repeat for each question and submit once.'
+                ? `Select a question, then ${uploadCategoryNoun === 'Video' ? 'upload or record its video' : uploadCategoryNoun === 'Audio' ? 'upload or record its audio' : 'upload its images'}. Repeat for each question and submit once.`
                 : 'Select a question, then enter its OCR text. Repeat for each question and submit once.'}
             </DialogDescription>
             {/* Replaces the default dialog close so it can carry a tooltip. */}
             <TooltipProvider>
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <button
+                  <button aria-label="Close"
                     type="button"
                     onClick={() => { resetCandidateEntry({ keepCandidateName: true }); setShowQuestionFlowDialog(false) }}
                     className="absolute right-4 top-4 h-7 w-7 inline-flex items-center justify-center rounded-md bg-white border border-slate-200 hover:bg-slate-100 transition-colors"
@@ -19524,10 +17700,10 @@ const OCREvaluation = ({
 
           <div className="flex flex-1 min-h-0">
             {/* Left: question list — same layout as the review sidebar */}
-            <div className={`hidden md:flex ${standaloneMode ? 'w-16 lg:w-20' : 'w-64 lg:w-72'} border-r border-slate-200 bg-slate-50 flex-col shrink-0 transition-all duration-300`}>
-              <div className={`px-3 lg:px-4 py-2.5 lg:py-3 border-b border-slate-200 bg-white shrink-0 flex flex-col ${standaloneMode ? 'items-center' : ''}`}>
-                {!standaloneMode && <h4 className="text-xs lg:text-sm font-semibold text-slate-700">Questions</h4>}
-                <p className={`text-[10px] lg:text-xs text-slate-500 mt-0.5 ${standaloneMode ? 'text-center' : ''}`}>{questions.length} Qs</p>
+            <div className={`hidden md:flex ${isGenericSubject ? 'w-16 lg:w-20' : 'w-64 lg:w-72'} border-r border-slate-200 bg-slate-50 flex-col shrink-0 transition-all duration-300`}>
+              <div className={`px-3 lg:px-4 py-2.5 lg:py-3 border-b border-slate-200 bg-white shrink-0 flex flex-col ${isGenericSubject ? 'items-center' : ''}`}>
+                {!isGenericSubject && <h4 className="text-xs lg:text-sm font-semibold text-slate-700">Questions</h4>}
+                <p className={`text-[10px] lg:text-xs text-slate-500 mt-0.5 ${isGenericSubject ? 'text-center' : ''}`}>{questions.length} Qs</p>
                 <div className="mt-2 h-1.5 bg-slate-200 rounded-full overflow-hidden">
                   <div
                     className="h-full bg-teal-500 transition-all duration-300"
@@ -19563,7 +17739,7 @@ const OCREvaluation = ({
                             }`}>
                             {isAnswered && !isActive ? <Check className="w-3 h-3 lg:w-3.5 lg:h-3.5" /> : question.id}
                           </span>
-                          {!standaloneMode && (
+                          {!isGenericSubject && (
                             <p className={`text-[10px] lg:text-xs leading-relaxed line-clamp-2 ${isActive ? 'text-white font-medium' : 'text-slate-900'}`}>
                               {question.text}
                             </p>
@@ -19597,7 +17773,7 @@ const OCREvaluation = ({
                               Q{question.id}
                             </span>
                             <div className="min-w-0 space-y-1.5">
-                              {!standaloneMode && (
+                              {!isGenericSubject && (
                                 <>
                                   {(question.parts && question.parts.length > 0)
                                     ? question.parts.map((part, partIndex) => (
@@ -19627,19 +17803,19 @@ const OCREvaluation = ({
                           <div className="space-y-3">
                             <label className="text-sm font-medium text-slate-700">
                               {isVideoUploadMode
-                                ? 'Upload Video'
+                                ? (audioInputSource === 'record' ? 'Record Video' : 'Upload Video')
                                 : isAudioUploadMode
                                   ? (audioInputSource === 'record' ? 'Record Audio' : 'Upload Audio')
-                                  : 'Upload Image'}{' '}
+                                  : 'Upload Images'}{' '}
                               <span className="text-red-500">*</span>
                               <span className="ml-1.5 text-xs font-normal text-slate-400">
-                                {isVideoUploadMode ? '(MP4 only)' : null}
+                                {isVideoUploadMode ? (audioInputSource === 'record' ? '(camera + microphone · saved as MP4)' : '(MP4 only)') : null}
                               </span>
                             </label>
-                            {/* Same choice as the standalone box: pick a file, or speak
-                                into the mic and attach the WAV to this question. Video is
-                                picked from disk only, so it has no source toggle. */}
-                            {isAudioUploadMode && renderAudioSourceToggle()}
+                            {/* Pick a file, or record live: audio speaks into the mic and
+                                attaches a WAV, video records from the camera and attaches
+                                an MP4 - either way it lands on this question like a picked file. */}
+                            {isRecordedUploadMode && renderAudioSourceToggle()}
                             <input
                               id={`qflow-image-${key}`}
                               type="file"
@@ -19679,15 +17855,15 @@ const OCREvaluation = ({
                                 } else {
                                   const valid = picked.filter(f => /\.(png|jpe?g)$/i.test(f.name))
                                   if (valid.length !== picked.length) {
-                                    toast.error('Only PNG, JPG and JPEG images are allowed.')
+                                    toast.error('Only PNG, JPG, and JPEG images are allowed.')
                                   }
                                   // One question's pages are all PNG or all JPG, never both.
                                   const { matching: sameFormat, rejected: wrongFormat, format, wasAlreadySet } =
                                     splitMixedImageFormats(valid, attached)
                                   if (wrongFormat.length > 0) {
                                     toast.error(wasAlreadySet
-                                      ? `This question already uses ${format?.toUpperCase()} images, so ${wrongFormat.length} file(s) in another format were skipped.`
-                                      : `Images must all be the same format. ${wrongFormat.length} file(s) that were not ${format?.toUpperCase()} were skipped.`)
+                                      ? `This question already uses ${format?.toUpperCase()} images. Skipped ${wrongFormat.length} file${wrongFormat.length === 1 ? '' : 's'} in another format.`
+                                      : `Images must all be the same format. Skipped ${wrongFormat.length} non-${format?.toUpperCase()} file${wrongFormat.length === 1 ? '' : 's'}.`)
                                   }
                                   // The same image is never attached twice to one question.
                                   const { fresh, duplicates } = splitAlreadyAttached(sameFormat, attached)
@@ -19725,6 +17901,27 @@ const OCREvaluation = ({
                                 ))}
                               </div>
                             )}
+                            {/* Live video recording stands in for the upload box too; the
+                                finished MP4 goes into this question's list below. Keyed per
+                                question, so moving on drops a take in progress and frees
+                                the camera. */}
+                            {isVideoUploadMode
+                              && audioInputSource === 'record'
+                              && attached.length < QFLOW_MAX_AUDIO_PER_QUESTION && (
+                              <LiveVideoRecorder
+                                key={`qflow-video:${key}`}
+                                counterLabel={`(${attached.length}/${QFLOW_MAX_AUDIO_PER_QUESTION} added)`}
+                                onBusyChange={setIsVideoRecordingBusy}
+                                onRecorded={(file) => {
+                                  setQFlowImages(prev => {
+                                    const current = prev[key] ?? []
+                                    if (current.length >= QFLOW_MAX_AUDIO_PER_QUESTION) return prev
+                                    return { ...prev, [key]: [...current, file] }
+                                  })
+                                  toast.success('Recording added')
+                                }}
+                              />
+                            )}
                             {/* Live recording stands in for the upload box, and attaches
                                 the finished WAV to this question like a picked file. */}
                             {isAudioUploadMode
@@ -19742,7 +17939,7 @@ const OCREvaluation = ({
                             {/* The upload box disappears once the limit is reached - audio
                                 and images alike - leaving the attached files and their
                                 Remove buttons as the way back under it. */}
-                            {!(isAudioUploadMode && audioInputSource === 'record')
+                            {!(isRecordedUploadMode && audioInputSource === 'record')
                               && attached.length < (isRecordedUploadMode ? QFLOW_MAX_AUDIO_PER_QUESTION : QFLOW_MAX_IMAGES_PER_QUESTION) && (
                             <div
                               onClick={() => document.getElementById(`qflow-image-${key}`)?.click()}
@@ -19761,8 +17958,8 @@ const OCREvaluation = ({
                                   : <Image className="w-6 h-6 text-teal-500 mx-auto mb-2" />}
                               <p className="text-sm font-medium text-slate-700">
                                 {isVideoUploadMode
-                                  ? 'Click to upload video file(s)'
-                                  : isAudioUploadMode ? 'Click to upload audio file(s)' : 'Click to upload image(s)'}
+                                  ? 'Click to upload video files'
+                                  : isAudioUploadMode ? 'Click to upload audio files' : 'Click to upload images'}
                               </p>
                               <p className="text-xs text-slate-500 mt-1">
                                 {isVideoUploadMode
@@ -19789,7 +17986,7 @@ const OCREvaluation = ({
                                       >
                                         <Eye className="w-3.5 h-3.5" />
                                       </button>
-                                      <button
+                                      <button aria-label={`Remove ${file.name}`}
                                         onClick={() => setQFlowImages(prev => ({
                                           ...prev,
                                           [key]: (prev[key] ?? []).filter((_, i) => i !== fileIndex),
@@ -19813,7 +18010,7 @@ const OCREvaluation = ({
                             <textarea
                               value={qFlowTexts[key] ?? ''}
                               onChange={(e) => setQFlowTexts(prev => ({ ...prev, [key]: e.target.value }))}
-                              placeholder="Paste the OCR extracted text for this question..."
+                              placeholder="Paste the extracted OCR text for this question..."
                               rows={10}
                               className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500 resize-none"
                             />
@@ -19947,17 +18144,17 @@ const OCREvaluation = ({
       <AlertDialog open={showCreateWorkspaceUploadConfirm && !isAdditionalUploadMode} onOpenChange={setShowCreateWorkspaceUploadConfirm}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Confirm File Upload</AlertDialogTitle>
+            <AlertDialogTitle>Upload File?</AlertDialogTitle>
             <AlertDialogDescription>
-              We will add the file to <b>{standaloneMode ? 'the workspace' : (resolveSubjectName() || selectedSubject || 'the selected subject')}</b>.
+              The file will be added to <b>{isGenericSubject ? 'the workspace' : (resolveSubjectName() || selectedSubject || 'the selected subject')}</b>.
               <br /><br />
               Please confirm to proceed.
             </AlertDialogDescription>
 
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel onClick={handleCreateWorkspaceUploadCancel}>No</AlertDialogCancel>
-            <AlertDialogAction onClick={handleCreateWorkspaceUploadConfirm}>Yes</AlertDialogAction>
+            <AlertDialogCancel onClick={handleCreateWorkspaceUploadCancel}>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={handleCreateWorkspaceUploadConfirm}>Upload</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -19981,10 +18178,10 @@ const OCREvaluation = ({
       <AlertDialog open={showAdditionalFilesUploadConfirm} onOpenChange={setShowAdditionalFilesUploadConfirm}>
         <AlertDialogContent className="max-w-xl">
           <AlertDialogHeader>
-            <AlertDialogTitle>Confirm File Upload</AlertDialogTitle>
+            <AlertDialogTitle>Upload Files?</AlertDialogTitle>
             <AlertDialogDescription asChild>
               <div className="space-y-4 mt-2">
-                <p>We will add the new files to <b>{standaloneMode ? 'the workspace' : (resolveSubjectName() || selectedSubject || 'the selected subject')}</b> for evaluation.</p>
+                <p>The new files will be added to <b>{isGenericSubject ? 'the workspace' : (resolveSubjectName() || selectedSubject || 'the selected subject')}</b> for evaluation.</p>
                 {(() => {
                   if (!addedFilesInfo) return null;
                   const candidateNames = new Set(candidates.map(c => String(c.candidateName || '').toLowerCase().trim()));
@@ -20001,7 +18198,7 @@ const OCREvaluation = ({
                       {duplicates.length > 0 && (
                         <div className="mb-3 p-3 bg-red-50 border border-red-200 rounded-md">
                           <p className="text-red-700 font-semibold mb-1">
-                            Found {duplicates.length} duplicate file(s) that will NOT be uploaded:
+                            {duplicates.length} duplicate file{duplicates.length === 1 ? '' : 's'} will not be uploaded:
                           </p>
                           <ul className="list-disc pl-5 text-red-600 max-h-24 overflow-y-auto">
                             {duplicates.map((f, i) => <li key={i}>{f.name}</li>)}
@@ -20012,7 +18209,7 @@ const OCREvaluation = ({
                       {newFiles.length > 0 ? (
                         <div className="p-3 bg-teal-50 border border-teal-200 rounded-md">
                           <p className="text-teal-700 font-semibold mb-1">
-                            {newFiles.length} new file(s) ready to upload:
+                            {newFiles.length} new file{newFiles.length === 1 ? '' : 's'} ready to upload:
                           </p>
                           <ul className="list-disc pl-5 text-teal-600 max-h-24 overflow-y-auto">
                             {newFiles.map((f, i) => <li key={i}>{f.name}</li>)}
@@ -20042,7 +18239,7 @@ const OCREvaluation = ({
                 });
 
                 if (newFiles.length === 0) {
-                  toast.error("No valid new files to upload");
+                  toast.error("There are no valid new files to upload.");
                   setShowAdditionalFilesUploadConfirm(false);
                   return;
                 }
@@ -20054,7 +18251,7 @@ const OCREvaluation = ({
                 void uploadAddedFiles(newFiles);
               }}
             >
-              Confirm
+              Upload
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -20064,7 +18261,7 @@ const OCREvaluation = ({
       <Dialog open={showDownloadFormatDialog} onOpenChange={setShowDownloadFormatDialog}>
         <DialogContent className="w-[calc(100%-2rem)] max-w-sm mx-auto">
           <DialogHeader>
-            <DialogTitle className="text-slate-800 text-base">Download images</DialogTitle>
+            <DialogTitle className="text-slate-800 text-base">Download Images</DialogTitle>
             <DialogDescription className="text-slate-500 text-sm">
               Choose the format for the {answerSheets.length} page{answerSheets.length === 1 ? '' : 's'} in this script.
             </DialogDescription>
@@ -20097,12 +18294,6 @@ const OCREvaluation = ({
         </DialogContent>
       </Dialog>
 
-      {/* ── Standalone OCR Popup ── */}
-      <StandaloneOCREvaluation
-        open={!!standaloneOcrPopupData}
-        onClose={() => setStandaloneOcrPopupData(null)}
-        segments={standaloneOcrPopupData || []}
-      />
     </div>
   )
 }

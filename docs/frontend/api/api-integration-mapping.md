@@ -125,7 +125,7 @@ Detail: [../user/user-workspaces.md §3](../user/user-workspaces.md#3-configurat
 | Purpose | Persist the organisation configuration. |
 | Called from | SA → CS → `handleSaveToDB` (~L4644), `fetch`. |
 | Trigger | **Save Settings** button, after client-side validation. |
-| Request | JSON `{ orgCode, custCode, appCode:'AImarking', configSetting:{ OrgCode, CustCode, workflowStages, standalone, segmentationConfig?, ocrConfig?, indexingConfig?, evaluationConfig? } }` — stage-specific blocks only when that stage is on. Full payload: [api-request-response.md](./api-request-response.md#m03-save-config-info). |
+| Request | JSON `{ orgCode, custCode, appCode:'AImarking', configSetting:{ OrgCode, CustCode, workflowStages, standalone, segmentationConfig? (Segmentation without Indexing only), ocrConfig?, indexingConfig?, evaluationConfig? } }` — stage-specific blocks only when that stage is on. Full payload: [api-request-response.md](./api-request-response.md#m03-save-config-info). |
 | Response | `code \| status \| message`. |
 
 ```text
@@ -263,10 +263,10 @@ Errors: S&Q/MS → toast "Failed to load organizations"; CS, shell → log only 
 | | |
 |---|---|
 | Purpose | Bulk-import subjects/questions from a file into an org/year/cycle. |
-| Called from | S&Q → `handleImportSubmit` (~L857). |
+| Called from | S&Q → `handleImportSubmit` (~L1075). |
 | Trigger | Import dialog → **Import**. |
-| Request | multipart `File`, `IsType=0`, `OrgCode`, `YearCode`, `CycleCode`. |
-| Response | `status`, `message`. |
+| Request | **Subject import** (`importTab === 'subject'`, `isType` 0): JSON body `{isType, orgCode, yearCode, cycleCode, json: {subjects: [{subjectCode, subjectName}, ...]}}` - the sheet is parsed client-side into `importRows` (already done for the existing validations) and sent as this JSON array; the file itself is never uploaded. **Questions import** (`importTab === 'questions'`, `isType` 1): unchanged, multipart `File`, `IsType=1`, `OrgCode`, `YearCode`, `CycleCode`. |
+| Response | `status`, `message` (same for both request shapes). |
 
 ```text
 status S001 → toast "added" · S002 → toast "updated" · no status → treated as success
@@ -852,7 +852,7 @@ Rows are grouped by page. "Key fields" are abbreviated; see the sections above.
 | M04/M05 | SuperAdmin shell | Mount / year change | – / `YearCode` | codes | `headerYears`, `headerCycles` | Year/Cycle selects in S&Q, MS, CS |
 | M07 `GET organization-details` | SuperAdmin (shell, S&Q, MS, CS, RM) | Mount / customer change | `CustCode` | `organizationcode, organizationname` | `organizations`, `selectedOrg` | Organization select |
 | M06 `GET get-subject-data` | SuperAdmin S&Q / MS / CS | Org/year/cycle change | `orgCode, yearCode, cycleCode` | `subjectcode, subjectname, guidelinepath, status, workspacecount` | `subjects`, `cards` | Subject table, scheme grid, override grids |
-| M09 `POST import-subject-data-v2` | S&Q | Import | multipart `File, OrgCode, YearCode, CycleCode` | `status, message` | `importing` | Import dialog |
+| M09 `POST import-subject-data-v2` | S&Q | Import | Subject (JSON `json.subjects[]`) or questions (multipart `File`) per `isType` - see M09 detail above | `status, message` | `importing` | Import dialog |
 | M10 `GET question-data` | S&Q | Q-Preview eye | `OrgCode, SubjectCode` | `questionText[].rubric` | `previewData` | Question preview dialog |
 | M11 `POST delete-subject` | S&Q | Delete confirm (superadmin) | `subjectCode, orgCode, yearCode, cycleCode` | `status` | `selectedRows` | Subject table |
 | M02 + M12 | S&Q | Status toggle | `workflowStages.evaluation`; `{subjectCode, isActive, orgCode}` | – | `togglingStatus` | STATUS badge |

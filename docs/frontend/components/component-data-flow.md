@@ -58,8 +58,10 @@ The shell (`src/pages/SuperAdminDashboard.tsx` → `SuperAdminDashboard`, ~L7607
 SuperAdminDashboard (route /superadmin-dashboard)
  │ state: activeSection ('role-management' default)
  │        headerYears, headerSelectedYearCode   ← GET {AIMARKING}/get-year-data   (mount; first auto-selected)
- │        headerCycles, headerSelectedCycleCode ← GET {AIMARKING}/get-cycle-data?YearCode=  (on year change;
- │                                                 cycle reset to '' while loading, first auto-selected)
+ │        headerCycles, headerSelectedCycleCode ← GET {AIMARKING}/get-cycle-info?YearCode=&CycleTypeId=0
+ │                                                 (on year change; cycletypename/cycletypecode mapped onto
+ │                                                 cyclename/cyclecode, so "Select Cycle" shows Annual /
+ │                                                 Semi-Annual / Quarterly, not a specific cycle)
  │        organizations, selectedOrg            ← GET organization-details (super admin only) — UNUSED
  │                                                 (sharedProps built, never passed)
  │

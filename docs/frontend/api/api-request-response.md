@@ -51,7 +51,9 @@ Response:
 
 ### M02 get-config-info
 
-Request query: `OrgCode`, `CustCode`, `AppCode=AImarking` (SD also `_t=<timestamp>` for cache busting).
+Request query: `OrgCode`, `CustCode`, `AppCode=AImarking` (SD also `_t=<timestamp>` for cache busting, plus
+`YearCode` and `CycleCode` once each is known - see the M05 note below; the mount-time call that runs before
+any year/cycle is selected omits whichever isn't known yet).
 
 Response: `[ { configSetting: {...} } ]` (some callers also accept `{ value: [...] }`, `{ Data: [...] }` or the object itself).
 
@@ -59,7 +61,7 @@ Response: `[ { configSetting: {...} } ]` (some callers also accept `{ value: [..
 |---|---|---|
 | `workflowStages.{segmentation, indexing, ocr, evaluation}` (bool) | UI/logic | Login, SD, OCR, S&Q, CS |
 | `standalone` (bool) | logic | Login, OCR, CS |
-| `segmentationConfig.CandidateInfo` (bool) | UI — candidate-number link enabled | OCR, CS |
+| `segmentationConfig.CandidateInfo` / `indexingConfig.CandidateInfo` (bool) — saved in `indexingConfig` when Indexing is on, in `segmentationConfig` only for Segmentation without Indexing | UI — candidate-number link enabled | OCR, CS |
 | `ocrConfig.StandardsMetCount`, `MetadataPresent`, `QuestionNumberExtraction` (bool) | UI | OCR (Standards chip, question-number input), CS |
 | `ocrConfig.subjectOverrides[]` `{ subjectCode, …same keys }` | UI | CS, OCR (`QuestionNumberExtraction`) |
 | `indexingConfig.type` (`flexible`/`predefined`), `predefinedSettings.{maxQuestions, maxImages, imageFormat, mapping}` | UI | CS; OCR reads `maxQuestions` for the Standalone question count |
@@ -71,6 +73,11 @@ Response: `[ { configSetting: {...} } ]` (some callers also accept `{ value: [..
 
 ### M03 save-config-info
 
+Called from `SuperAdminDashboard.tsx` (`handleSaveToDB`, Save Settings button) and, since the cycle-type
+bootstrap flow below, also from `SubjectDashboard.tsx` (`saveCycleTypeSelection`, triggered by clicking a
+cycle-type card when none is configured yet) - the latter sends the existing `configSetting` back unchanged
+plus the new `CycleTypeId`/`cycleCode`, so it never overwrites the admin's other settings.
+
 Request (JSON, `Content-Type: application/json`):
 
 ```jsonc
@@ -78,12 +85,19 @@ Request (JSON, `Content-Type: application/json`):
   "orgCode": "<org code>",
   "custCode": "<selected customer>",
   "appCode": "AImarking",
+  // Required top-level fields - cycleCode (string) replaced the old numeric cycleId.
+  "yearCode": "<selected year>",
+  "cycleTypeId": 1,
+  "cycleCode": "<selected cycle's code, e.g. A_CYCLE1>",
   "configSetting": {
     "OrgCode": "<org code>",
     "CustCode": "<selected customer>",
     "workflowStages": { "segmentation": true, "indexing": false, "ocr": true, "evaluation": true },
     "standalone": false,
-    "segmentationConfig": { "CandidateInfo": true },                     // only if segmentation || indexing
+    // Mirrored inside configSetting too, replacing the old "cycleType": "quarterly" string.
+    "CycleTypeId": 1,
+    "cycleCode": "<selected cycle's code>",
+    "segmentationConfig": { "CandidateInfo": true },                     // only if segmentation && !indexing (else CandidateInfo is in indexingConfig)
     "ocrConfig": {                                                       // only if ocr
       "StandardsMetCount": true, "MetadataPresent": false, "QuestionNumberExtraction": false,
       "subjectOverrides": [ { "subjectCode": "...", "StandardsMetCount": false } ]
@@ -104,16 +118,27 @@ A setting of a disabled stage is omitted, not sent as `false`. `subjectOverrides
 
 Response: `code` or `status` (`s001` saved / `s002` updated, compared in lower case only) and `message` — **UI** (toast text).
 
-### M04 get-year-data / M05 get-cycle-data
+### M04 get-year-data / M05 get-cycle-info (was get-cycle-data)
+
+`SubjectDashboard.tsx`'s M05 is now always `get-cycle-info`, never `get-cycle-data`. `fetchCycles` always
+re-fetches M02 (`get-config-info`, now with `YearCode` included - it is no longer reused from the year-less
+call `loadWorkflowConfig()` makes on mount) and reads `configSetting.CycleTypeId` (set by SuperAdminDashboard's
+Cycle Configuration card, via `save-config-info`); it sends that as `CycleTypeId` if present, otherwise
+`CycleTypeId=0`. Clicking a specific cycle card (`handleCycleSelect`) re-fetches M02 again, this time also
+including that cycle's `CycleCode`, before deciding whether Evaluation is on for it. A non-zero
+`CycleTypeId` answers with cycle instances (`cycleid`/`cyclename`/`cyclecode`, as below); `CycleTypeId=0` instead
+answers with cycle *types* (`cycletypeid`/`cycletypename`/`cycletypecode`) - the mapping falls back across both
+shapes, so whichever comes back renders as cards. Neither response carries a `subjectcount` field, so cards from
+M05 now always show as "Yet to Active".
 
 | Endpoint | Request | Response field | Use |
 |---|---|---|---|
 | M04 | none | `yearid`/`yearId` | logic (key) |
 | | | `yearname`/`yearName` | UI — option label |
 | | | `yearcode`/`yearCode` | logic — selection value, sent to M05/M06, stored as `sessionStorage.yearcode` |
-| M05 | `YearCode` (sent) | `cycleid` | logic |
-| | | `cyclename` | UI — cycle card / option label |
-| | | `cyclecode` | logic — sent to M06, stored as `sessionStorage.cyclecode` |
+| M05 | `YearCode`, `CycleTypeId` (configured value, or `0`) | `cycleid` (or `cycletypeid` when `CycleTypeId=0`) | logic |
+| | | `cyclename` (or `cycletypename`) | UI — cycle card / option label |
+| | | `cyclecode` (or `cycletypecode`) | logic — sent to M06, stored as `sessionStorage.cyclecode` |
 
 ### M06 get-subject-data
 
@@ -202,6 +227,7 @@ Request: `custCode, orgCode, loginName`. Response: `statusCode`/`status` (`S001`
 | `todate` | sent — today |
 | `orgcode`, `custcode`, `usercode` | sent |
 | `SubjectCode` (OCR) / `subject_code=''` (SD) | sent — two different parameter names for the same endpoint |
+| `yearCode`, `cycleCode` | sent — read from `sessionStorage.yearcode`/`yearCode`, `sessionStorage.cyclecode`/`cycleCode` (set by SubjectDashboard's Year/Cycle picker) |
 
 | Response field | Use |
 |---|---|
@@ -223,6 +249,7 @@ Request: `custCode, orgCode, loginName`. Response: `statusCode`/`status` (`S001`
 | `workspaceId` | sent — always `0` (create) |
 | `candidateCount` | sent (?) — always `0` |
 | `standardCount` | sent — `1` for an audio workspace, else `0` |
+| `yearCode`, `cycleCode` | sent — read from `sessionStorage` (same keys as M18 above), at all 4 call sites |
 
 | Response field | Use |
 |---|---|
@@ -243,12 +270,14 @@ Request: `{ workspaceId: "<id>,<id>" }` (comma-separated string). Response: `sta
 | `firstName`, `lastName`, `centerName`, `centerAddress`, `dateOfExamination`, `countryName` | sent — usually `'N/A'` (the UI has a candidate-name field only in the per-question flows) |
 | `numberOfQuestions` | sent (?) — `0` in the Standalone ZIP path |
 | `isValid` | sent (?) — `0` |
+| `fileType` | sent, optional — first selected file's extension, lower-cased (`newWorkspaceFiles[0]`); `''` in the evaluation-only chain, which never uploads a file |
+| `fileCount` | sent, optional — `newWorkspaceFiles.length`; `0` in the evaluation-only chain |
 
 Response: `status` (`S001`) — logic; `message` — UI on failure.
 
 ### M22 candidate-process-data
 
-Request query: `OrgCode`, `CustCode`, `UserCode`, `SubjectCode`, `WorkspaceId`.
+Request query: `OrgCode`, `CustCode`, `UserCode`, `SubjectCode`, `WorkspaceId`, `YearCode`, `CycleCode` (the last two read from `sessionStorage`, same keys as M18/M19 above, at all 5 call sites).
 
 Response `{ summary: [...], details: [...] }`:
 
@@ -334,7 +363,7 @@ Field-by-field UI mapping: [../user/user-ocr-review.md](../user/user-ocr-review.
 
 ### M26 get-all-data-exports
 
-Request query: `OrgCode`, `CustCode`, `SubjectCode`, `WorkspaceId`, `PageNumber` (0-based).
+Request query: `OrgCode`, `CustCode`, `SubjectCode`, `WorkspaceId`, `PageNumber` (0-based), `YearCode`, `CycleCode` (the last two read from `sessionStorage`, same keys as M18/M19/M22 above). Note: this call still downloads every page and filters to the checked candidates client-side - it does not send a `registrationNumbers`/`PageSize` filter even though the backend may now accept one.
 
 Response `data[]` (one record per candidate):
 
@@ -351,7 +380,9 @@ Response `data[]` (one record per candidate):
 
 ### M27 student-export
 
-Request query (not URL-encoded): `CustCode`, `OrgCode`, `RegistrationNumber`.
+Request query (not URL-encoded): `CustCode`, `OrgCode`, `RegistrationNumbers` (renamed from the singular `RegistrationNumber` - now a comma-separated list; the bound state is `studentRegisterNumbers`, the `<Input>` is free text so it already accepts commas), `YearCode`, `CycleCode` (from `selectedYearCode`/`selectedCycleCode`, SubjectDashboard's own state - this call lives in that file, not `OCREvaluation.tsx`).
+
+> The Excel-building code below (`regNumber = data.registration_number || studentRegisterNumbers`, and the `candidateData.forEach` loop) was written for one candidate's response; it has not been verified or rewritten for a true multi-candidate response, even though `RegistrationNumbers` can now request several at once.
 
 | Response field | Use |
 |---|---|
@@ -391,7 +422,7 @@ Response: HTTP status only.
 
 Response: HTTP status only.
 
-**Video only**: `submitOcrWorkflow`'s `persistAudioTranscription` does not call this endpoint for video (`standaloneUploadMode === 'video'`) — reading the saved record back afterwards showed an empty `ocr_extracted_text`. Instead each uploaded video file is sent directly, one request per file, to `transcribeAudioDirect` (`${VITE_VIDEO_TRANSCRIBE_API_BASE}/transcribe`, default `http://127.0.0.1:8002/v1/transcribe` — a local transcription service, not a public host; multipart `file`, `language` (`VITE_VIDEO_TRANSCRIBE_LANGUAGE`, default `en`), `diarization:'true'`, `keyterms:''`). The frontend then builds `ocr_extracted_text` from its response — per path, `{ text, segments }` (`VideoTranscriptionResult`: `segments` is the response's own speaker-diarized array of `{text, start, end, confidence, speaker, words}`, kept as-is) rather than a plain string — and calls **P05 save-ocr-data** (below), followed by a `candidate-process-data` re-fetch so the table/preview pick up the transcript.
+**Video only**: `submitOcrWorkflow`'s `persistAudioTranscription` does not call this endpoint for video (`standaloneUploadMode === 'video'`) — reading the saved record back afterwards showed an empty `ocr_extracted_text`. Instead each uploaded video file is sent directly, one request per file, to `transcribeAudioDirect` (`POST ${API_BASE}/transcribe-upload`, i.e. `VITE_ICMEPRODUCT_API_BASE` + `/transcribe-upload` — the same Python product API every other `API_BASE` endpoint on this page uses, not a separate service; multipart `file`, `orgcode`, `custcode`, `usercode`, `registrationnumber`, `workspaceid`, `qid`, `scriptpath`). The response's `result` field — `{ transcription, transcription_latex, interpretation, confidence: { words } }` — is read directly into `ocr_extracted_text` per path (`VideoTranscriptionResult`), the same rich-object shape image/audio OCR already uses, and the frontend calls **P05 save-ocr-data** (below) with it, followed by a `candidate-process-data` re-fetch so the table/preview pick up the transcript.
 
 ### P05 save-ocr-data
 

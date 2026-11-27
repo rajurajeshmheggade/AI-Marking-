@@ -34,7 +34,7 @@ Derived values computed on every render: `loggedInRole`, `loggedInCustomer`, `lo
 | # | Trigger | Request | Response handling | State |
 |---|---|---|---|---|
 | 1 | Mount | `GET ${API_BASE1}/get-year-data` (no params) | Accepts a bare array or `data.data`. Maps `yearid/yearId`, `yearname/yearName` and `yearcode/yearCode`, then drops rows without a code. | `headerYears`. The first `yearcode` goes into `headerSelectedYearCode`. On error, only `console.error` (no toast). |
-| 2 | `headerSelectedYearCode` changes | `GET ${API_BASE1}/get-cycle-data?YearCode=<code>` | Same tolerant mapping for `cycleid`, `cyclename` and `cyclecode` | Before the call it clears `headerCycles` and `headerSelectedCycleCode`. Afterwards it sets the list and the first `cyclecode`. On error, only `console.error`. If the year is `''`, both are cleared and no call is made. |
+| 2 | `headerSelectedYearCode` changes | `GET ${API_BASE1}/get-cycle-info?YearCode=<code>&CycleTypeId=0` (was `get-cycle-data`, no `OrgCode`) | Maps `cycletypeid → cycleid`, `cycletypename → cyclename`, `cycletypecode → cyclecode`, reusing the same shape so `YearCycleDropdowns` is unchanged | Before the call it clears `headerCycles` and `headerSelectedCycleCode`. Afterwards it sets the list and the first `cyclecode` (a `cycletypecode` like `ANN`). On error, only `console.error`. If the year is `''`, both are cleared and no call is made. The Cycle select now shows Annual/Semi-Annual/Quarterly, not specific cycles. |
 | 3 | Mount (`[isAdmin]`), **superadmin only** | `GET ${API_BASE1}/organization-details?CustCode=ICME` | Uses `orgRes.data.data` when it is an array | `organizations`, and `selectedOrg` = first `organizationid`. The result is not consumed anywhere. |
 
 ## Year/Cycle selector factory

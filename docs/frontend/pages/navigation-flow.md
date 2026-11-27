@@ -94,8 +94,8 @@ Any guarded route without isLogin='true' ─► <Navigate to="/login" replace>
 
 | Source | Trigger | Destination | Params / state passed | API called before | Data loaded after |
 |---|---|---|---|---|---|
-| Year/Cycle card | Year `<select>` change | Cycle cards | `selectedYearCode` | – | M05 |
-| Cycle card | Click | Subjects view | `selectedCycleCode` | – | M06 |
+| Year/Cycle card | Year `<select>` change | Cycle cards | `selectedYearCode` | M02 (reads configured `CycleTypeId`) | M05, always `get-cycle-info` now (`CycleTypeId` from M02, or `0`) |
+| Cycle card | Click | Subjects view - **unless** the cards shown are cycle types (no `CycleTypeId` configured yet), in which case the click saves that type (`POST save-config-info`, merging the existing `configSetting` with the new `CycleTypeId`/`cycleCode`) and re-fetches M05 for that type's real cycles instead | `selectedCycleCode` | – | M06 (or M05 again, for the type-selection case) |
 | Subjects breadcrumb | Year crumb | Cycle cards | clears `selectedCycleCode` | – | – |
 | Subject card | Click → `handleSelect` (~L651) | Inline `OCREvaluation` | sessionStorage `subjectcode/subjectCode`, `yearcode/yearCode`, `cyclecode/cycleCode`; props `preselectedSubject`, `selectedSubjectLabel`, `preselectedYearName`, `preselectedCycleName`, `onBack`, `onBackToCycles` | – | M06 (year/cycle from session) → M10, M18 |
 | Workspace list | Cycle crumb → `goBackToHome` (~L4234) | Subjects view | `selected=null` | M06 (`refreshSubjects`) | SD effect: M04, M06, M18, M02 |
@@ -165,6 +165,7 @@ Switching sections unmounts the previous one; its local state (filters, dialogs)
 | `sessionStorage.workspaceid` | OCREvaluation (create chains, `syncWorkspaceIdToSession`, `loadCandidatesForWorkspace`) | most OCREvaluation calls as fallback |
 | `sessionStorage.icme_ocr.*` | review dialogs (Quick Approve, Phase 1 state) | review dialogs |
 | Props `preselectedSubject`, `selectedSubjectLabel`, `preselectedYearName`, `preselectedCycleName`, `onBack`, `onBackToCycles` | SubjectDashboard | OCREvaluation breadcrumb and back actions |
+| `sessionStorage.evalNavSidebarExpanded` | `EvalNavSidebar`'s `useEvalNavSidebarExpanded()` hook, from either page | same hook, so collapsing the shared left-nav sidebar on one page (e.g. SubjectDashboard's Cycle page) keeps it collapsed after navigating to the other (OCREvaluation's Workspaces page) |
 | Prop `overrideOrgCode` | `AdminSubjectView` (unreachable) | `getFinalCodes()` |
 
 Full key list: [../architecture/state-management.md](../architecture/state-management.md) · [../user/user-state-reference.md](../user/user-state-reference.md).

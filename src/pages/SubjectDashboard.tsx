@@ -2,15 +2,17 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { Input } from "@/components/ui/input";
-import { Search, FolderOpen, Layers, ChevronDown, ChevronRight, Download, Loader2, CalendarRange, AlertTriangle, RefreshCw } from "lucide-react";
+import { Search, FolderOpen, Layers, ChevronDown, ChevronRight, Download, Loader2, CalendarRange, AlertTriangle, RefreshCw, Calendar } from "lucide-react";
 import { getSessionCodes } from "@/lib/session";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogTrigger } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import OCREvaluation from "./OCREvaluation";
 import { HeaderAccountControls } from "@/components/HeaderAccountControls";
-import ExcelJS from 'exceljs';
+import { EvalNavSidebar, useEvalNavSidebarExpanded } from "@/components/EvalNavSidebar";
 import { saveAs } from 'file-saver';
 import { toast } from "sonner";
+import { CUST_CODE } from "@/lib/customer";
 
 const API_BASE = import.meta.env.VITE_ICMEPRODUCT_API_BASE || 'https://icmeprod.excelsoftcorp.com/icmeproduct';
 const API_BASE1 = import.meta.env.VITE_AIMARKING_API_BASE || 'https://icmeprod.excelsoftcorp.com/AIMarkingAPI/api';
@@ -21,58 +23,6 @@ const API_ENDPOINTS = {
   yearData: `${API_BASE1}/get-year-data`,
   cycleData: `${API_BASE1}/get-cycle-data`,
   subjectData: `${API_BASE1}/get-subject-data`,
-};
-
-// ───────────────────────────────────────────────────────────────────────────
-// TEMPORARY: get-year-data / get-cycle-data / get-subject-data are still being
-// built on the backend and currently answer with no rows. Until they're live,
-// an empty (or failing) response falls back to this fixed sample data so the
-// Year → Cycle → Subject flow can still be exercised end to end in the UI.
-//
-// Flip this to false the moment the real APIs return data - every fetch*
-// function below only reaches for the mock when the real call came back with
-// nothing, so nothing else needs to change.
-// ───────────────────────────────────────────────────────────────────────────
-const USE_MOCK_DATA_WHILE_BACKEND_IN_DEV = true;
-
-const MOCK_YEARS: any[] = [
-  { yearid: '1', yearname: '2024', yearcode: '2024' },
-  { yearid: '2', yearname: '2025', yearcode: '2025' },
-];
-
-const MOCK_CYCLES_BY_YEAR: Record<string, any[]> = {
-  // subjectcount matters: a cycle reporting 0 is shown as "Yet to Active" and
-  // cannot be opened, so the stand-ins carry counts to stay usable offline.
-  '2024': [
-    { cycleid: '1', cyclename: 'Cycle 1', cyclecode: 'C1', subjectcount: '12', yearid: '1', yearcode: '2024' },
-    { cycleid: '2', cyclename: 'Cycle 2', cyclecode: 'C2', subjectcount: '8', yearid: '1', yearcode: '2024' },
-    { cycleid: '3', cyclename: 'Cycle 3', cyclecode: 'C3', subjectcount: '5', yearid: '1', yearcode: '2024' },
-  ],
-  '2025': [
-    { cycleid: '4', cyclename: 'Cycle 1', cyclecode: 'C1', subjectcount: '12', yearid: '2', yearcode: '2025' },
-    { cycleid: '5', cyclename: 'Cycle 2', cyclecode: 'C2', subjectcount: '8', yearid: '2', yearcode: '2025' },
-    { cycleid: '6', cyclename: 'Cycle 3', cyclecode: 'C3', subjectcount: '5', yearid: '2', yearcode: '2025' },
-    { cycleid: '7', cyclename: 'Cycle 4', cyclecode: 'C4', subjectcount: '0', yearid: '2', yearcode: '2025' },
-  ],
-};
-
-const MOCK_SUBJECTS_BY_CYCLE: Record<string, any[]> = {
-  'C1': [
-    { subjectid: '10', subjectcode: 'S1_10', subjectname: 'Accident & Emergency Procedures' },
-    { subjectid: '11', subjectcode: 'S1_11', subjectname: 'Business Law' },
-    { subjectid: '12', subjectcode: 'S1_12', subjectname: 'Customer Service' },
-  ],
-  'C2': [
-    { subjectid: '13', subjectcode: 'S1_13', subjectname: 'Digital Marketing' },
-    { subjectid: '14', subjectcode: 'S1_14', subjectname: 'Environmental Management' },
-  ],
-  'C3': [
-    { subjectid: '15', subjectcode: 'S1_15', subjectname: 'Food & Beverage Management' },
-  ],
-  'C4': [
-    { subjectid: '16', subjectcode: 'S1_16', subjectname: 'Freelance & Feature Writing' },
-    { subjectid: '17', subjectcode: 'S1_17', subjectname: 'Front Office Operations & Administration' },
-  ],
 };
 
 /**
@@ -111,6 +61,29 @@ const GENERIC_SUBJECT: Subject = {
   status: 1,
 };
 
+/** configSetting.standalone as a flag; null when the config doesn't say. */
+const standaloneOf = (config: unknown): boolean | null => {
+  const raw = config && typeof config === 'object' ? (config as { standalone?: unknown }).standalone : undefined;
+  if (raw === undefined || raw === null || raw === '') return null;
+  return raw === true || raw === 1 || String(raw).toLowerCase() === 'true' || String(raw) === '1';
+};
+
+/**
+ * Where picking a cycle leads, from that cycle's get-config-info configSetting.
+ * Only the Evaluation stage decides it: Evaluation marks against a subject, so
+ * it needs the subject list (true); without it there is nothing subject-specific
+ * and the workspace list opens directly (false). Standalone Mode plays no part -
+ * Config Settings turns it on for any single stage, Evaluation-only included.
+ * null - not known (no workflowStages in the answer), which keeps the subject
+ * step rather than skipping it on a guess.
+ */
+const subjectStepOf = (config: unknown): boolean | null => {
+  if (!config || typeof config !== 'object') return null;
+  const stages = (config as { workflowStages?: unknown }).workflowStages;
+  if (!stages || typeof stages !== 'object') return null;
+  return Boolean((stages as { evaluation?: unknown }).evaluation);
+};
+
 /**
  * Subject codes carry an internal suffix after the first underscore
  * (AEP04_2026, S1_11) that means nothing to an evaluator, so cards show only the
@@ -134,6 +107,11 @@ interface CycleOption {
   subjectcount: number;
   yearid?: string;
   yearcode?: string;
+  /** Only present on the actual-cycle-instances shape (a non-zero CycleTypeId
+   *  was requested) - carried through so handleCycleSelect can send it
+   *  straight to get-config-info, instead of relying on a possibly-stale or
+   *  unset configuredCycleTypeIdRef. */
+  cycletypeid?: string;
 }
 
 const SubjectDashboard: React.FC = () => {
@@ -156,17 +134,22 @@ const SubjectDashboard: React.FC = () => {
 
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<Subject | null>(null);
-  // null until get-config-info answers: unknown, so the subject step is kept
-  // rather than skipped on a guess. Set to false only when the configuration
-  // positively says Evaluation is not part of the workflow.
-  const [isEvaluationEnabled, setIsEvaluationEnabled] = useState<boolean | null>(null);
+  // Whether picking a cycle leads to the subject list (true) or straight to
+  // the workspace list (false) - see subjectStepOf. null until get-config-info
+  // answers: unknown, so the subject step is kept rather than skipped on a guess.
+  const [isSubjectStepEnabled, setIsSubjectStepEnabled] = useState<boolean | null>(null);
   const workflowConfigPromiseRef = useRef<Promise<boolean | null> | null>(null);
+
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [selectedSubject, setSelectedSubject] = useState<Subject | null>(null);
   const [totalTokens, setTotalTokens] = useState<number>(0);
   const [isExportDialogOpen, setIsExportDialogOpen] = useState(false);
-  const [studentRegisterNumber, setStudentRegisterNumber] = useState('');
+  const [studentRegisterNumbers, setStudentRegisterNumbers] = useState('');
   const [isExporting, setIsExporting] = useState(false);
+  // Expand/collapse for the EvalNavSidebar shown on the Cycle page. Persisted
+  // (not just local state) so collapsing it here, then navigating into
+  // OCREvaluation's own sidebar, keeps the same collapsed/expanded state.
+  const [cycleSidebarExpanded, toggleCycleSidebarExpanded] = useEvalNavSidebarExpanded();
   const dropdownRef = useRef<HTMLDivElement>(null);
   // Guards a slow Cycle response from a year the user has since changed away
   // from landing after a newer one, the same pattern fetchWorkflowConfig uses.
@@ -210,18 +193,23 @@ const SubjectDashboard: React.FC = () => {
   }, []);
 
   const handleStudentExport = async () => {
-    if (!studentRegisterNumber.trim()) return;
+    if (!studentRegisterNumbers.trim()) return;
     setIsExportDialogOpen(false);
     setIsExporting(true);
     try {
-      const custCode = sessionStorage.getItem('custCode') || 'ICME';
+      const custCode = sessionStorage.getItem('custCode') || CUST_CODE;
       const orgCode = sessionStorage.getItem('orgCode') || 'ICMELIVE';
-      const url = `${API_BASE1}/student-export?CustCode=${custCode}&OrgCode=${orgCode}&RegistrationNumber=${studentRegisterNumber}`;
+      // RegistrationNumber (singular) renamed to RegistrationNumbers - now a
+      // comma-separated list, matching the field's own name. The text input
+      // this is read from already accepts free text, including commas, so
+      // no control change is needed there - just this param rename.
+      const registrationNumbers = studentRegisterNumbers.split(',').map(r => r.trim()).filter(Boolean).join(',');
+      const url = `${API_BASE1}/student-export?CustCode=${custCode}&OrgCode=${orgCode}&RegistrationNumbers=${registrationNumbers}&YearCode=${selectedYearCode}&CycleCode=${selectedCycleCode}`;
       
       const res = await axios.get(url, { headers: { 'accept': '*/*' } });
       const data = res.data;
       if (!data || !data.candidateData || data.candidateData.length === 0) {
-        toast.error("No data found for this register number.");
+        toast.error("No results found for the candidate numbers entered.");
         return;
       }
       
@@ -237,7 +225,7 @@ const SubjectDashboard: React.FC = () => {
           console.error("Failed to parse processdata", e);
         }
         
-        const regNumber = data.registration_number || studentRegisterNumber;
+        const regNumber = data.registration_number || studentRegisterNumbers;
         const row1: any = { "Subject Name": candidate.subjectname || "" };
         const row2: any = { 
           "Subject Name": candidate.subjectname || "",
@@ -262,7 +250,7 @@ const SubjectDashboard: React.FC = () => {
       });
       
       if (rows1.length === 0) {
-        toast.info("No evaluation data found to export.");
+        toast.info("No evaluation data available to export.");
         return;
       }
       
@@ -295,6 +283,8 @@ const SubjectDashboard: React.FC = () => {
       }
       header1.push("Total Score");
       
+      // ExcelJS is large, so it is only downloaded when an export is made.
+      const { default: ExcelJS } = await import('exceljs');
       const workbook = new ExcelJS.Workbook();
       const ws1 = workbook.addWorksheet("ObtainedScore");
       
@@ -337,14 +327,14 @@ const SubjectDashboard: React.FC = () => {
       
       const buffer = await workbook.xlsx.writeBuffer();
       const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-      saveAs(blob, `${studentRegisterNumber}.xlsx`);
+      saveAs(blob, `${studentRegisterNumbers}.xlsx`);
       
-      toast.success("Export successful!");
+      toast.success("Export complete");
       setIsExportDialogOpen(false);
-      setStudentRegisterNumber('');
+      setStudentRegisterNumbers('');
     } catch(err) {
       console.error(err);
-      toast.error("An error occurred during export.");
+      toast.error("Unable to export results. Please try again.");
     } finally {
       setIsExporting(false);
     }
@@ -408,6 +398,46 @@ const SubjectDashboard: React.FC = () => {
     return [];
   };
 
+  // Persists the selected year/cycle to sessionStorage as soon as either
+  // resolves - get-year-data's auto-selected year (fetchYears) and
+  // get-cycle-info's resolved cycle (fetchCycles) only set React state
+  // directly; previously the sessionStorage write only happened later, at
+  // handleSelect/openGenericWorkspaces (when leaving this picker), so
+  // anything reading sessionStorage before that point saw a stale or empty
+  // value. Both key casings are kept for the same reason the rest of the
+  // app reads/writes both.
+  useEffect(() => {
+    if (selectedYearCode) {
+      sessionStorage.setItem('yearcode', selectedYearCode);
+      sessionStorage.setItem('yearCode', selectedYearCode);
+    }
+  }, [selectedYearCode]);
+
+  useEffect(() => {
+    if (selectedCycleCode) {
+      sessionStorage.setItem('cyclecode', selectedCycleCode);
+      sessionStorage.setItem('cycleCode', selectedCycleCode);
+    }
+  }, [selectedCycleCode]);
+
+  // Same reasoning as the two effects above: OCREvaluation's own
+  // get-config-info call (fetchConfig) needs CycleTypeId too, to scope to
+  // the exact year+cycle instead of the org's base-level config - without
+  // it, OCREvaluation can resolve a different workflowStages/standalone
+  // value than the one this page just used to decide generic vs. subject
+  // mode. cycles only carries cycletypeid on the actual-cycle-instances
+  // shape (see fetchCycles), so this clears itself when that's not the case.
+  useEffect(() => {
+    const cycletypeid = cycles.find(c => c.cyclecode === selectedCycleCode)?.cycletypeid;
+    if (cycletypeid) {
+      sessionStorage.setItem('cycletypeid', cycletypeid);
+      sessionStorage.setItem('cycleTypeId', cycletypeid);
+    } else {
+      sessionStorage.removeItem('cycletypeid');
+      sessionStorage.removeItem('cycleTypeId');
+    }
+  }, [selectedCycleCode, cycles]);
+
   // Step 1: years for the dropdown. The first year is auto-selected once this
   // resolves; everything else (cycles, subjects) cascades from that.
   const fetchYears = async () => {
@@ -419,11 +449,7 @@ const SubjectDashboard: React.FC = () => {
       const res = await axios.get(API_ENDPOINTS.yearData, {
         headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache', 'Expires': '0' },
       });
-      let rawYears = extractArray(res?.data);
-      if (USE_MOCK_DATA_WHILE_BACKEND_IN_DEV && rawYears.length === 0) {
-        console.warn('get-year-data returned no rows; showing mock year data until the backend is live.');
-        rawYears = MOCK_YEARS;
-      }
+      const rawYears = extractArray(res?.data);
       const mapped: YearOption[] = rawYears
         .filter(item => item && typeof item === 'object')
         .map((item: any) => ({
@@ -452,23 +478,45 @@ const SubjectDashboard: React.FC = () => {
       }
     } catch (e) {
       console.error('Failed to load years', e);
-      if (USE_MOCK_DATA_WHILE_BACKEND_IN_DEV) {
-        console.warn('get-year-data failed; showing mock year data until the backend is live.');
-        setYears(MOCK_YEARS);
-        if (!selectedYearCode || !MOCK_YEARS.some(y => y.yearcode === selectedYearCode)) {
-          setSelectedYearCode(MOCK_YEARS[0]?.yearcode ?? '');
-        }
-      } else {
-        setYearError('Failed to load years. Please try again.');
-        toast.error('Failed to load years. Please try again.');
-        setYears([]);
-        setSelectedYearCode('');
-        setCycles([]);
-        setSelectedCycleCode('');
-        setSubjects([]);
-      }
+      setYearError('Unable to load years. Please try again.');
+      toast.error('Unable to load years. Please try again.');
+      setYears([]);
+      setSelectedYearCode('');
+      setCycles([]);
+      setSelectedCycleCode('');
+      setSubjects([]);
     } finally {
       setIsYearLoading(false);
+    }
+  };
+
+  // Year-level check, independent of CycleTypeId: does a cycle-type config
+  // already exist for this org/customer/year? AppCode is hardcoded the same
+  // as every other config call; OrgCode/CustCode come from the session,
+  // YearCode from the year just resolved by fetchYears. When this resolves a
+  // cycletypeid, it's the CycleTypeId sent to get-cycle-info below (taking
+  // priority over the older get-config-info-derived configuredCycleTypeIdRef),
+  // so the type-list screen is skipped straight to that type's actual cycles
+  // instead of asking the user to pick a type that's already configured.
+  const fetchCycleTypeConfigInfo = async (yearCode: string): Promise<string | null> => {
+    try {
+      const { orgcode, custcode } = getSessionCodes();
+      const res = await axios.get(`${API_BASE1}/get-cycletype-config-info`, {
+        params: {
+          OrgCode: (orgcode || sessionStorage.getItem('orgCode') || 'ICME01').replace(/\x00/g, ''),
+          CustCode: (custcode || CUST_CODE).replace(/\x00/g, ''),
+          AppCode: 'AImarking',
+          YearCode: yearCode,
+        },
+        headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache', 'Expires': '0' },
+      });
+      const rows = res?.data?.data;
+      return Array.isArray(rows) && rows.length > 0 && rows[0]?.cycletypeid != null
+        ? String(rows[0].cycletypeid)
+        : null;
+    } catch (e) {
+      console.error('Failed to load get-cycletype-config-info', e);
+      return null;
     }
   };
 
@@ -484,34 +532,56 @@ const SubjectDashboard: React.FC = () => {
     setSubjects([]);
     setSubjectError(null);
     try {
-      // get-cycle-data scopes to the selected year server-side via YearCode;
-      // its response carries no year field of its own to filter on client-side.
-      // OrgCode scopes it to the signed-in organization, and comes from the login
-      // response the session holds.
-      const { orgcode } = getSessionCodes();
-      const res = await axios.get(API_ENDPOINTS.cycleData, {
+      // The org's configured cycle type (get-config-info → CycleTypeId,
+      // saved from SuperAdminDashboard's Cycle Configuration card) decides
+      // the CycleTypeId sent: a known type asks get-cycle-info for that
+      // type's actual cycles; otherwise CycleTypeId=0 - get-cycle-data
+      // (OrgCode-based) is no longer called here at all. Always re-fetched
+      // with the now-known yearCode - the mount-time loadWorkflowConfig()
+      // call runs before any year is selected, so its cached promise would
+      // otherwise be reused here without YearCode ever having been sent.
+      await loadWorkflowConfig(yearCode);
+      if (requestId !== cycleRequestIdRef.current) return; // a newer year was selected meanwhile
+      // get-year-data (fetchYears) already resolved yearCode; get-cycletype-config-info
+      // runs next, then get-cycle-info last, same order as SuperAdminDashboard's
+      // Config Settings check. Its result takes priority over the older
+      // get-config-info-derived configuredCycleTypeIdRef when both are known.
+      const configuredCycleTypeIdFromApi = await fetchCycleTypeConfigInfo(yearCode);
+      if (requestId !== cycleRequestIdRef.current) return; // a newer year was selected meanwhile
+      const cycleTypeId = configuredCycleTypeIdFromApi || configuredCycleTypeIdRef.current;
+      cyclesAreTypeListRef.current = !cycleTypeId;
+      const { orgcode, custcode } = getSessionCodes();
+      const res = await axios.get(`${API_BASE1}/get-cycle-info`, {
         params: {
+          OrgCode: (orgcode || sessionStorage.getItem('orgCode') || 'ICME01').replace(/\x00/g, ''),
+          CustCode: (custcode || CUST_CODE).replace(/\x00/g, ''),
           YearCode: yearCode,
-          OrgCode: (orgcode || sessionStorage.getItem('orgCode') || '').replace(/\x00/g, ''),
+          CycleTypeId: cycleTypeId || 0,
         },
         headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache', 'Expires': '0' },
       });
       if (requestId !== cycleRequestIdRef.current) return; // a newer year was selected meanwhile
-      let rawCycles = extractArray(res?.data);
-      if (USE_MOCK_DATA_WHILE_BACKEND_IN_DEV && rawCycles.length === 0) {
-        console.warn('get-cycle-data returned no rows; showing mock cycle data until the backend is live.');
-        rawCycles = MOCK_CYCLES_BY_YEAR[yearCode] ?? [];
-      }
+      const rawCycles = extractArray(res?.data);
       const mapped: CycleOption[] = rawCycles
         .filter(item => item && typeof item === 'object')
         .map((item: any) => ({
-          cycleid: String(item.cycleid ?? item.cycleId ?? ''),
-          cyclename: String(item.cyclename ?? item.cycleName ?? ''),
-          cyclecode: String(item.cyclecode ?? item.cycleCode ?? ''),
-          // The API sends this as a string ("884"); anything unparseable counts as none.
-          subjectcount: Number(item.subjectcount ?? item.subjectCount ?? 0) || 0,
+          // CycleTypeId=0 answers with cycle *types* (cycletypeid/cycletypename/
+          // cycletypecode); a specific CycleTypeId answers with cycle
+          // *instances* (cycleid/cyclename/cyclecode) - fall back across both
+          // shapes so either response renders correctly as cards.
+          cycleid: String(item.cycleid ?? item.cycleId ?? item.cycletypeid ?? ''),
+          cyclename: String(item.cyclename ?? item.cycleName ?? item.cycletypename ?? ''),
+          cyclecode: String(item.cyclecode ?? item.cycleCode ?? item.cycletypecode ?? ''),
+          // The API sends this as a string ("1187") under subject_count (snake_case);
+          // tolerate the other casings too. Anything unparseable counts as none.
+          // Not present at all on the CycleTypeId=0 (type-list) shape.
+          subjectcount: Number(item.subject_count ?? item.subjectcount ?? item.subjectCount ?? 0) || 0,
           yearid: item.yearid != null ? String(item.yearid) : undefined,
           yearcode: item.yearcode != null ? String(item.yearcode) : yearCode,
+          // Present on the actual-cycle-instances shape; falls back to the
+          // CycleTypeId that was just requested (cycleTypeId, resolved
+          // above) in case an item doesn't echo it back itself.
+          cycletypeid: String(item.cycletypeid ?? item.cycleTypeId ?? cycleTypeId ?? '') || undefined,
         }))
         .filter(c => c.cyclecode);
       // Preserve the selected cycle if it exists in the new list
@@ -524,14 +594,9 @@ const SubjectDashboard: React.FC = () => {
     } catch (e) {
       if (requestId !== cycleRequestIdRef.current) return;
       console.error('Failed to load cycles', e);
-      if (USE_MOCK_DATA_WHILE_BACKEND_IN_DEV) {
-        console.warn('get-cycle-data failed; showing mock cycle data until the backend is live.');
-        setCycles(MOCK_CYCLES_BY_YEAR[yearCode] ?? []);
-      } else {
-        setCycleError('Failed to load cycles. Please try again.');
-        toast.error('Failed to load cycles. Please try again.');
-        setCycles([]);
-      }
+      setCycleError('Unable to load cycles. Please try again.');
+      toast.error('Unable to load cycles. Please try again.');
+      setCycles([]);
     } finally {
       if (requestId === cycleRequestIdRef.current) setIsCycleLoading(false);
     }
@@ -554,7 +619,7 @@ const SubjectDashboard: React.FC = () => {
       const res = await axios.get(API_ENDPOINTS.subjectData, {
         params: {
           orgCode: (orgcode || sessionStorage.getItem('orgCode') || 'ICMELIVE').replace(/\x00/g, ''),
-          custCode: (custcode || 'ICME').replace(/\x00/g, ''),
+          custCode: (custcode || CUST_CODE).replace(/\x00/g, ''),
           yearCode,
           cycleCode,
           // From the logged-in session (same source every other call on this
@@ -564,25 +629,15 @@ const SubjectDashboard: React.FC = () => {
         headers: { 'Cache-Control': 'no-cache', 'Pragma': 'no-cache', 'Expires': '0' },
       });
       if (requestId !== subjectRequestIdRef.current) return; // a newer cycle was selected meanwhile
-      let rawSubjects = extractArray(res?.data);
-      if (USE_MOCK_DATA_WHILE_BACKEND_IN_DEV && rawSubjects.length === 0) {
-        console.warn('get-subject-data returned no rows; showing mock subject data until the backend is live.');
-        rawSubjects = MOCK_SUBJECTS_BY_CYCLE[cycleCode] ?? [];
-      }
+      const rawSubjects = extractArray(res?.data);
       const mapped = rawSubjects.map((item, index) => mapSubjectItem(item, index));
       setSubjects(mapped);
     } catch (e) {
       if (requestId !== subjectRequestIdRef.current) return;
       console.error('Failed to load subjects for cycle', e);
-      if (USE_MOCK_DATA_WHILE_BACKEND_IN_DEV) {
-        console.warn('get-subject-data failed; showing mock subject data until the backend is live.');
-        const rawSubjects = MOCK_SUBJECTS_BY_CYCLE[cycleCode] ?? [];
-        setSubjects(rawSubjects.map((item, index) => mapSubjectItem(item, index)));
-      } else {
-        setSubjectError('Failed to load subjects. Please try again.');
-        toast.error('Failed to load subjects. Please try again.');
-        setSubjects([]);
-      }
+      setSubjectError('Unable to load subjects. Please try again.');
+      toast.error('Unable to load subjects. Please try again.');
+      setSubjects([]);
     } finally {
       if (requestId === subjectRequestIdRef.current) setIsSubjectLoading(false);
     }
@@ -604,20 +659,82 @@ const SubjectDashboard: React.FC = () => {
     setSelected(GENERIC_SUBJECT);
   };
 
+  /**
+   * Saves the cycle type picked below (while no CycleTypeId was configured
+   * yet) back into the org's configuration via save-config-info, so the
+   * choice sticks instead of asking again next time. Sends the existing
+   * configSetting unchanged alongside the new CycleTypeId/cycleCode -
+   * never a bare payload, which would wipe the admin's other settings.
+   */
+  const saveCycleTypeSelection = async (cycle: CycleOption): Promise<void> => {
+    try {
+      const { orgcode, custcode } = getSessionCodes();
+      const orgCode = (orgcode || sessionStorage.getItem('orgCode') || '').replace(/\x00/g, '') || 'ICME01';
+      const custCode = (custcode || CUST_CODE).replace(/\x00/g, '');
+      const cycleTypeId = Number(cycle.cycleid) || null;
+      const payload = {
+        orgCode,
+        custCode,
+        appCode: 'AImarking',
+        yearCode: selectedYearCode,
+        cycleTypeId,
+        cycleCode: cycle.cyclecode,
+        configSetting: {
+          ...(lastConfigSettingRef.current || {}),
+          OrgCode: orgCode,
+          CustCode: custCode,
+          CycleTypeId: cycleTypeId,
+          cycleCode: cycle.cyclecode,
+        },
+      };
+      const response = await fetch(`${API_BASE1}/save-config-info`, {
+        method: 'POST',
+        headers: { Accept: '*/*', 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!response.ok) {
+        console.error('Failed to save selected cycle type:', response.status);
+        return;
+      }
+      // Now configured - the cards shown for this year become this type's
+      // actual cycles, not the type list, on the next fetch.
+      configuredCycleTypeIdRef.current = String(cycleTypeId ?? '');
+      cyclesAreTypeListRef.current = false;
+    } catch (error) {
+      console.error('Error saving selected cycle type:', error);
+    }
+  };
+
   const handleCycleSelect = async (cycle: CycleOption) => {
     if (isSubjectLoading || selectedCycleCode === cycle.cyclecode) return;
+
+    // These cards are cycle *types* (Annual/Semi-Annual/Quarterly), not
+    // actual cycles - picking one configures the org's CycleTypeId instead
+    // of opening a subject list. Re-fetch afterwards to show that type's
+    // real cycles for picking from.
+    if (cyclesAreTypeListRef.current) {
+      setIsCycleLoading(true);
+      await saveCycleTypeSelection(cycle);
+      await fetchCycles(selectedYearCode);
+      setIsCycleLoading(false);
+      return;
+    }
+
     setSelectedCycleCode(cycle.cyclecode);
 
-    // Without Evaluation there is no subject step, so get-subject-data is not
-    // even called - the workspace list opens directly.
+    // The cycle's config settings decide the next page: a workflow without
+    // Evaluation has no subject step - get-subject-data is not even called and
+    // the workspace list opens directly (subjectStepOf). Fetched fresh
+    // here (not a cached value) so this cycle's cyclecode is included in the
+    // get-config-info call now that it's known.
     setIsSubjectLoading(true);
-    let evaluationOn: boolean | null = null;
+    let subjectStep: boolean | null = null;
     try {
-      evaluationOn = await resolveEvaluationEnabled();
+      subjectStep = await loadWorkflowConfig(selectedYearCode, cycle.cyclecode, cycle.cycletypeid);
     } finally {
       setIsSubjectLoading(false);
     }
-    if (evaluationOn === false) {
+    if (subjectStep === false) {
       openGenericWorkspaces(selectedYearCode, cycle.cyclecode);
       return;
     }
@@ -625,16 +742,16 @@ const SubjectDashboard: React.FC = () => {
   };
 
   // get-config-info can answer after a cycle has already been picked - a slow
-  // response, or a cycle restored on the way back. Once it says Evaluation is
-  // off, the subject step that was opened in the meantime gives way to the
+  // response, or a cycle restored on the way back. Once it says there is no
+  // subject step, the subject list opened in the meantime gives way to the
   // workspace list, so that configuration never sits on a subject card it has
   // no use for. Back clears the cycle, which is what stops this repeating.
   useEffect(() => {
-    if (isEvaluationEnabled !== false) return;
+    if (isSubjectStepEnabled !== false) return;
     if (selected || !selectedYearCode || !selectedCycleCode) return;
     openGenericWorkspaces(selectedYearCode, selectedCycleCode);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isEvaluationEnabled, selected, selectedYearCode, selectedCycleCode]);
+  }, [isSubjectStepEnabled, selected, selectedYearCode, selectedCycleCode]);
 
   const fetchTokens = async () => {
     try {
@@ -645,7 +762,7 @@ const SubjectDashboard: React.FC = () => {
           fromdate: '2024-12-01',
           todate: today,
           orgcode: orgcode || sessionStorage.getItem('orgCode') || 'ICME01',
-          custcode: 'ICME',
+          custcode: CUST_CODE,
           usercode: sessionStorage.getItem('userCode') || 'ICME1',
           subject_code: '',
         },
@@ -681,11 +798,13 @@ const SubjectDashboard: React.FC = () => {
       // fetchSubjectsForCycle() because no cycle card was clicked.
       // Nothing to restore when the subject step is skipped; the cycle picker is
       // where Back lands in that configuration.
-      if (selectedYearCode && selectedCycleCode && isEvaluationEnabled !== false) {
+      if (selectedYearCode && selectedCycleCode && isSubjectStepEnabled !== false) {
         void fetchSubjectsForCycle(selectedYearCode, selectedCycleCode);
       }
       fetchTokens();
-      void loadWorkflowConfig();
+      // Passes along whichever year/cycle are already restored (e.g. from
+      // sessionStorage), so this first call is scoped as far as possible too.
+      void loadWorkflowConfig(selectedYearCode, selectedCycleCode);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected]);
@@ -705,13 +824,32 @@ const SubjectDashboard: React.FC = () => {
   const [allWorkflowStagesEnabled, setAllWorkflowStagesEnabled] = useState(false);
   // Guards against a slow response from an earlier request overwriting a newer one.
   const configRequestIdRef = useRef(0);
+  // The org's configured cycle type (get-config-info → configSetting.CycleTypeId,
+  // set via SuperAdminDashboard's Cycle Configuration card). A ref, not state:
+  // fetchCycles reads it synchronously right after awaiting the config
+  // promise, before a re-render would make a state update visible.
+  const configuredCycleTypeIdRef = useRef<string | null>(null);
+  // The raw configSetting object from the last get-config-info response, kept
+  // so a save from here (picking a cycle type below) can send it back
+  // unchanged alongside the new CycleTypeId/cycleCode, instead of a
+  // bare-bones payload that would wipe out the admin's other settings.
+  const lastConfigSettingRef = useRef<Record<string, unknown> | null>(null);
+  // True when the cards currently shown are cycle *types* (Annual/Semi-Annual/
+  // Quarterly, from get-cycle-info's CycleTypeId=0 response) because no
+  // CycleTypeId is configured yet, rather than actual cycles - set in
+  // fetchCycles, read in handleCycleSelect.
+  const cyclesAreTypeListRef = useRef(false);
 
   /**
-   * Reads the organization's workflow configuration once and answers with the
-   * Evaluation stage flag (null when it cannot be read, which keeps the subject
-   * step rather than skipping it).
+   * Reads the organization's workflow configuration once and answers whether
+   * there is a subject step (subjectStepOf; null when it cannot be read, which
+   * keeps the subject step rather than skipping it). `cycleTypeId`, when passed, takes priority
+   * over configuredCycleTypeIdRef - handleCycleSelect passes the clicked
+   * cycle's own cycletypeid (from get-cycle-info's response) so this always
+   * sends the correct, current CycleTypeId instead of depending on
+   * configuredCycleTypeIdRef possibly still being unset.
    */
-  const fetchWorkflowConfig = async (): Promise<boolean | null> => {
+  const fetchWorkflowConfig = async (yearCode?: string, cycleCode?: string, cycleTypeId?: string): Promise<boolean | null> => {
     const requestId = ++configRequestIdRef.current;
     setAllWorkflowStagesEnabled(false);
     try {
@@ -719,8 +857,19 @@ const SubjectDashboard: React.FC = () => {
       const res = await axios.get(`${API_BASE1}/get-config-info`, {
         params: {
           OrgCode: (orgcode || sessionStorage.getItem('orgCode') || 'ICME01').replace(/\x00/g, ''),
-          CustCode: (custcode || 'ICME').replace(/\x00/g, ''),
+          CustCode: (custcode || CUST_CODE).replace(/\x00/g, ''),
           AppCode: 'AImarking',
+          // Sent whenever known, so the config this reads back is scoped to
+          // the actual selected year/cycle instead of just the org.
+          ...(yearCode ? { YearCode: yearCode } : {}),
+          // The explicit cycleTypeId param (the clicked cycle's own
+          // cycletypeid) takes priority; configuredCycleTypeIdRef is only a
+          // fallback for calls with no specific cycle (e.g. the org-level
+          // cycleCode-less call inside fetchCycles).
+          ...(cycleTypeId || configuredCycleTypeIdRef.current
+            ? { CycleTypeId: cycleTypeId || configuredCycleTypeIdRef.current }
+            : {}),
+          ...(cycleCode ? { CycleCode: cycleCode } : {}),
           _t: Date.now(),
         },
         headers: {
@@ -734,32 +883,42 @@ const SubjectDashboard: React.FC = () => {
       // Answers as an array of records carrying configSetting; tolerate a bare object too.
       const config = Array.isArray(data) ? data[0]?.configSetting : (data?.configSetting ?? data);
       setAllWorkflowStagesEnabled(areAllWorkflowStagesEnabled(config?.workflowStages));
-      const stages = config?.workflowStages;
-      const evaluationOn = stages && typeof stages === 'object' ? Boolean((stages as any).evaluation) : null;
-      setIsEvaluationEnabled(evaluationOn);
-      return evaluationOn;
+      // Kept whole, so a save from this page (picking a cycle type below)
+      // can send everything else back unchanged.
+      lastConfigSettingRef.current = config && typeof config === 'object' ? config : null;
+      // Read back the admin-configured cycle type (SuperAdminDashboard's
+      // save-config-info now writes configSetting.CycleTypeId) so fetchCycles
+      // can ask get-cycle-info for that specific type's cycles.
+      const cycleTypeIdRaw = config?.CycleTypeId ?? config?.cycleTypeId;
+      configuredCycleTypeIdRef.current = cycleTypeIdRaw != null && cycleTypeIdRaw !== '' ? String(cycleTypeIdRaw) : null;
+      // Cached the same way Login does, so the workspace page starts from this
+      // cycle's settings rather than older org-level ones - its subject code
+      // (generic only without Evaluation) is read from these at request time.
+      const standalone = standaloneOf(config);
+      if (standalone !== null) localStorage.setItem('standalone_mode', standalone ? '1' : '0');
+      if (config?.workflowStages && typeof config.workflowStages === 'object') {
+        localStorage.setItem('workflowStages', JSON.stringify(config.workflowStages));
+      }
+      const subjectStep = subjectStepOf(config);
+      setIsSubjectStepEnabled(subjectStep);
+      return subjectStep;
     } catch (error) {
       if (requestId !== configRequestIdRef.current) return null;
       console.error('Failed to load workflow configuration:', error);
       setAllWorkflowStagesEnabled(false);
       // Unknown, not "off": the subject step stays rather than being skipped
       // because the configuration could not be reached.
-      setIsEvaluationEnabled(null);
+      setIsSubjectStepEnabled(null);
       return null;
     }
   };
 
   /** Starts the config request and keeps the promise, so a cycle clicked while
    *  it is still in flight waits for it instead of firing a second one. */
-  const loadWorkflowConfig = () => {
-    const promise = fetchWorkflowConfig();
+  const loadWorkflowConfig = (yearCode?: string, cycleCode?: string, cycleTypeId?: string) => {
+    const promise = fetchWorkflowConfig(yearCode, cycleCode, cycleTypeId);
     workflowConfigPromiseRef.current = promise;
     return promise;
-  };
-
-  const resolveEvaluationEnabled = async (): Promise<boolean | null> => {
-    if (isEvaluationEnabled !== null) return isEvaluationEnabled;
-    return workflowConfigPromiseRef.current ?? loadWorkflowConfig();
   };
 
   const filtered = subjects.filter(s => {
@@ -805,6 +964,23 @@ const SubjectDashboard: React.FC = () => {
     );
   }
 
+  // Shared by the breadcrumb and the EvalNavSidebar's cycle tab below, so the
+  // two stay in sync by construction instead of by two separate lookups.
+  const selectedCycleName = selectedCycleCode
+    ? (cycles.find(c => c.cyclecode === selectedCycleCode)?.cyclename || selectedCycleCode)
+    : undefined;
+  const selectedYearNameForCycle = selectedCycleCode
+    ? (years.find(y => y.yearcode === selectedYearCode)?.yearname || selectedYearCode)
+    : undefined;
+  // Shared by the sidebar's "Cycle" link and the breadcrumb's "Cycle" crumb -
+  // both go back to the Year/Cycle picker without a refetch, since the cycle
+  // list already fetched is kept in state either way.
+  const backToCycleSelection = () => {
+    setSelectedCycleCode('');
+    setSubjects([]);
+    setSubjectError(null);
+  };
+
   return (
     <div className="h-screen min-h-0 bg-[#f4f6f9] flex flex-col overflow-hidden">
       {/* Header — identical to OCREvaluation header */}
@@ -812,7 +988,7 @@ const SubjectDashboard: React.FC = () => {
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="flex items-center justify-center shrink-0">
-              <img src="/lovable-uploads/b5b0f5a8-9552-4635-8c44-d5e6f994179c.png" alt="scan" className="h-7 w-auto object-contain" />
+              <img src="/lovable-uploads/b5b0f5a8-9552-4635-8c44-d5e6f994179c.png" alt="AI-Levate" className="h-7 w-auto object-contain" />
             </div>
             <div>
               <h1 className="text-base sm:text-lg font-semibold text-gray-900">OCR Evaluation</h1>
@@ -831,41 +1007,55 @@ const SubjectDashboard: React.FC = () => {
         </header>
 
       {/* Main content */}
-      <main className="flex-1 overflow-y-auto p-6 space-y-6">
+      <main className="flex-1 flex overflow-hidden min-h-0">
+        {/* EvalNavSidebar — the "Cycle page" state of the shared sidebar also
+            used by OCREvaluation. Only rendered once a cycle is picked, since
+            before that there's no cycle context to show a tab for. "Subjects"
+            and "Workspaces" are left disabled (no handlers passed): Subjects
+            because this screen already is the Subjects view, Workspaces
+            because no subject has been picked yet to resolve workspaces for. */}
+        {selectedCycleCode && (
+          <EvalNavSidebar
+            expanded={cycleSidebarExpanded}
+            onToggleExpanded={toggleCycleSidebarExpanded}
+            active="cycle"
+            // Plain "Cycle" link - goes to the Year/Cycle picker, same as the
+            // breadcrumb's own "Cycle" crumb below - so a different cycle can
+            // be picked.
+            onCycleListClick={backToCycleSelection}
+            cycleTab={{
+              label: `${selectedYearNameForCycle} \u2013 ${selectedCycleName}`,
+              // Already on the Cycle page, so the tab is a no-op, just the
+              // "you are here" highlight.
+              onClick: () => {},
+            }}
+          />
+        )}
+        <div className="flex-1 overflow-y-auto p-6 space-y-6 min-w-0">
         {/* Breadcrumb: shown once a cycle is picked, in place of the Select
             Cycle card below - jumps back to it without a refetch, since the
-            cycle list already fetched is kept in state either way. Year and a
-            separate "Cycles" step landed on the exact same screen, so only
-            Year is kept as the clickable step back to it. */}
-        {selectedCycleCode && (() => {
-          const backToCycleSelection = () => {
-            setSelectedCycleCode('');
-            setSubjects([]);
-            setSubjectError(null);
-          };
-          // Show the actual selected year (e.g. "2025") instead of the generic
-          // "Select Year & Cycle" label, falling back to that label only when
-          // no year is resolved yet (years still loading / not found).
-          const selectedYearLabel = years.find(y => y.yearcode === selectedYearCode)?.yearname
-            || selectedYearCode
-            || 'Select Year & Cycle';
-          return (
-            <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-sm text-gray-500 flex-wrap">
-              <button
-                type="button"
-                onClick={backToCycleSelection}
-                className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 hover:text-teal-700 hover:bg-teal-50 transition-colors"
-              >
-                <CalendarRange className="w-4 h-4" aria-hidden="true" />
-                {selectedYearLabel}
-              </button>
-              <ChevronRight className="w-4 h-4 text-gray-300 shrink-0" aria-hidden="true" />
-              <span className="font-medium text-gray-800" aria-current="page">
-                {cycles.find(c => c.cyclecode === selectedCycleCode)?.cyclename || selectedCycleCode}
-              </span>
-            </nav>
-          );
-        })()}
+            cycle list already fetched is kept in state either way. Previously
+            "Home" and "Cycles" were two separate crumbs pointing at the same
+            handler (there's only one Year/Cycle picker screen to go back to);
+            collapsed into one "Cycle" crumb since a second crumb to the same
+            destination was redundant. Shares `backToCycleSelection` with the
+            sidebar's "Cycle" link above. */}
+        {selectedCycleCode && (
+          <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-sm text-gray-500 flex-wrap">
+            <button
+              type="button"
+              onClick={backToCycleSelection}
+              className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 hover:text-teal-700 hover:bg-teal-50 transition-colors"
+            >
+              <Calendar className="w-4 h-4" aria-hidden="true" />
+              Cycle
+            </button>
+            <ChevronRight className="w-4 h-4 text-gray-300 shrink-0" aria-hidden="true" />
+            <span className="font-medium text-gray-800" aria-current="page">
+              {selectedCycleName} ({selectedYearNameForCycle})
+            </span>
+          </nav>
+        )}
 
         {/* Year → Cycle selection — hidden once a cycle is picked, so only the
             Subjects card below is on screen at that point. */}
@@ -879,10 +1069,10 @@ const SubjectDashboard: React.FC = () => {
               <div>
                 <h2 className="text-lg font-bold text-gray-900">
                   {selectedYearCode
-                    ? `Cycle ${years.find(y => y.yearcode === selectedYearCode)?.yearname || selectedYearCode}`
-                    : 'Select Year & Cycle'}
+                    ? `Cycles for ${years.find(y => y.yearcode === selectedYearCode)?.yearname || selectedYearCode}`
+                    : 'Select Year and Cycle'}
                 </h2>
-                <p className="text-sm text-gray-500">Select the year, then select the cycle to view its subjects</p>
+                <p className="text-sm text-gray-500">Select a year, then select a cycle to view its subjects.</p>
               </div>
             </div>
 
@@ -930,7 +1120,8 @@ const SubjectDashboard: React.FC = () => {
           ) : years.length === 0 ? (
             <div className="text-center py-16 text-gray-400">
               <CalendarRange className="w-10 h-10 mx-auto mb-3 opacity-30" />
-              <p className="text-sm font-medium">No year(s) found</p>
+              <p className="text-sm font-medium text-gray-600">No data available</p>
+              <p className="text-xs mt-1">No years are available.</p>
             </div>
           ) : isCycleLoading ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -949,20 +1140,24 @@ const SubjectDashboard: React.FC = () => {
           ) : cycles.length === 0 ? (
             <div className="text-center py-16 text-gray-400">
               <Layers className="w-10 h-10 mx-auto mb-3 opacity-30" />
-              <p className="text-sm font-medium">No cycles available for the selected year.</p>
+              <p className="text-sm font-medium text-gray-600">No data available</p>
+              <p className="text-xs mt-1">No cycles are available for the selected year.</p>
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               {cycles.map((cycle) => {
                 const isCycleSelected = selectedCycleCode === cycle.cyclecode;
-                // A cycle with no subjects yet is still open: the badge and the count
-                // say so, but it can be picked like any other.
-                const isYetToActive = cycle.subjectcount === 0;
-                return (
+                // TEMPORARILY DISABLED: every cycle is selectable for now. To
+                // restore the "Yet to Active" lock (a cycle with no subjects
+                // can't be opened, with a tooltip explaining why), uncomment the
+                // isYetToActive line, the badge and subject-count blocks, the
+                // `|| isYetToActive` on `disabled`, and the tooltip wrapper below.
+                // const isYetToActive = cycle.subjectcount === 0;
+                const cardButton = (
                   <button
                     key={cycle.cycleid || cycle.cyclecode}
                     onClick={() => handleCycleSelect(cycle)}
-                    disabled={isSubjectLoading}
+                    disabled={isSubjectLoading /* || isYetToActive */}
                     aria-pressed={isCycleSelected}
                     className={`w-full text-left border rounded-xl p-4 bg-white transition-all duration-200 group focus:outline-none focus:ring-2 focus:ring-teal-400 focus:ring-offset-1 disabled:opacity-60 disabled:cursor-not-allowed ${isCycleSelected
                       ? 'border-teal-500 ring-2 ring-teal-100 shadow-md'
@@ -973,6 +1168,7 @@ const SubjectDashboard: React.FC = () => {
                       <div className={`w-9 h-9 rounded-lg flex items-center justify-center transition-colors ${isCycleSelected ? 'bg-teal-100' : 'bg-teal-50 group-hover:bg-teal-100'}`}>
                         <Layers className="w-5 h-5 text-teal-600" />
                       </div>
+                      {/* Active / Yet to Active / Selected badge - temporarily hidden.
                       <span className={`text-xs font-medium px-2.5 py-1 rounded-full border ${isYetToActive
                         ? 'bg-amber-50 text-amber-700 border-amber-200'
                         : isCycleSelected
@@ -980,18 +1176,38 @@ const SubjectDashboard: React.FC = () => {
                           : 'bg-teal-50 text-teal-700 border-teal-200'}`}>
                         {isYetToActive ? 'Yet to Active' : isCycleSelected ? 'Selected' : 'Active'}
                       </span>
+                      */}
                     </div>
                     <p className="text-sm font-semibold mb-1 line-clamp-1 text-gray-900 group-hover:text-teal-700 transition-colors">
                       {cycle.cyclename}
                     </p>
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-xs text-gray-400">Code: {cycle.cyclecode}</p>
+                      {/* Subject count - temporarily hidden.
                       <span className={`text-xs font-medium ${isYetToActive ? 'text-amber-600' : 'text-gray-500'}`}>
                         {cycle.subjectcount} Subject(s)
                       </span>
+                      */}
                     </div>
                   </button>
                 );
+                return cardButton;
+                // Tooltip wrapper for "Yet to Active" cycles - temporarily disabled.
+                // if (!isYetToActive) return cardButton;
+                // return (
+                //   <TooltipProvider key={cycle.cycleid || cycle.cyclecode}>
+                //     <Tooltip>
+                //       {/* Disabled <button>s don't reliably fire hover events in every
+                //          browser - a wrapping <span> keeps hover detection working. */}
+                //       <TooltipTrigger asChild>
+                //         <span className="block">{cardButton}</span>
+                //       </TooltipTrigger>
+                //       <TooltipContent side="bottom" className="bg-gray-900 text-white border-none text-[10px]">
+                //         No subjects have been added to this cycle yet
+                //       </TooltipContent>
+                //     </Tooltip>
+                //   </TooltipProvider>
+                // );
               })}
             </div>
           )}
@@ -1000,8 +1216,8 @@ const SubjectDashboard: React.FC = () => {
 
         {/* Only shown once a cycle is picked above - the flow is Cycle first,
             Subjects second, not both cards visible together from the start. The
-            subject step itself exists only where Evaluation runs. */}
-        {selectedCycleCode && isEvaluationEnabled !== false && (
+            subject step itself exists only where Evaluation runs (subjectStepOf). */}
+        {selectedCycleCode && isSubjectStepEnabled !== false && (
         <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-6">
           {/* Section header */}
           <div className="flex items-center justify-between mb-6">
@@ -1011,7 +1227,7 @@ const SubjectDashboard: React.FC = () => {
               </div>
               <div>
                 <h2 className="text-lg font-bold text-gray-900">Subjects</h2>
-                <p className="text-sm text-gray-500">Select a subject to start evaluation</p>
+                <p className="text-sm text-gray-500">Select a subject to begin evaluation.</p>
               </div>
             </div>
 
@@ -1031,7 +1247,7 @@ const SubjectDashboard: React.FC = () => {
               {/* Student Export Dialog */}
               <Dialog open={isExportDialogOpen} onOpenChange={(open) => {
                 if (!open) {
-                  setStudentRegisterNumber('');
+                  setStudentRegisterNumbers('');
                   setIsExportDialogOpen(false);
                 }
               }}>
@@ -1043,38 +1259,39 @@ const SubjectDashboard: React.FC = () => {
                     variant="outline" 
                     className="h-9 gap-2 border-gray-200 text-gray-700 hover:bg-gray-50 hover:text-gray-900 shadow-sm"
                     onClick={() => {
-                      setStudentRegisterNumber('');
+                      setStudentRegisterNumbers('');
                       setIsExportDialogOpen(true);
                     }}
                   >
                     <Download className="w-4 h-4" />
-                    Student Export
+                    Export Results
                   </Button>
                 </DialogTrigger>
                 )}
-                <DialogContent 
+                <DialogContent
                   onInteractOutside={(e) => e.preventDefault()}
                   className="sm:max-w-[425px]"
+                  aria-describedby={undefined}
                 >
                   <DialogHeader>
-                    <DialogTitle>Student Export</DialogTitle>
+                    <DialogTitle>Export Candidate Results</DialogTitle>
                   </DialogHeader>
                   <div className="grid gap-4 py-4">
                     <div className="flex flex-col gap-2">
                       <label htmlFor="register-number" className="text-sm font-medium text-gray-700">
-                        Student Register Number
+                        Candidate Numbers
                       </label>
                       <Input
                         id="register-number"
-                        placeholder="Enter register number"
-                        value={studentRegisterNumber}
-                        onChange={(e) => setStudentRegisterNumber(e.target.value)}
+                        placeholder="Enter candidate numbers, separated by commas"
+                        value={studentRegisterNumbers}
+                        onChange={(e) => setStudentRegisterNumbers(e.target.value)}
                       />
                     </div>
                   </div>
                   <DialogFooter>
                     <Button variant="outline" onClick={() => {
-                      setStudentRegisterNumber('');
+                      setStudentRegisterNumbers('');
                       setIsExportDialogOpen(false);
                     }}>
                       Cancel
@@ -1082,7 +1299,7 @@ const SubjectDashboard: React.FC = () => {
                     <Button 
                       onClick={handleStudentExport}
                       className="bg-teal-600 hover:bg-teal-700 text-white min-w-[100px]"
-                      disabled={!studentRegisterNumber.trim() || isExporting}
+                      disabled={!studentRegisterNumbers.trim() || isExporting}
                     >
                       {isExporting ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}
                       {isExporting ? 'Downloading...' : 'Download'}
@@ -1121,9 +1338,15 @@ const SubjectDashboard: React.FC = () => {
           ) : filtered.length === 0 ? (
             <div className="text-center py-20 text-gray-400">
               <FolderOpen className="w-12 h-12 mx-auto mb-3 opacity-30" />
-              <p className="text-base font-medium">
-                {subjects.length === 0 ? 'No subjects available for the selected cycle.' : 'No subject(s) found'}
-              </p>
+              {subjects.length === 0 ? (
+                <>
+                  <p className="text-base font-medium text-gray-600">No data available</p>
+                  <p className="text-sm mt-1">No subjects are available for the selected cycle.</p>
+                </>
+              ) : (
+                // Subjects exist but the search box filtered them all out.
+                <p className="text-base font-medium">No matching subjects found</p>
+              )}
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -1155,7 +1378,7 @@ const SubjectDashboard: React.FC = () => {
                   {/* Workspace count */}
                   <div className="flex items-center gap-1.5 text-xs text-gray-500">
                     <FolderOpen className="w-3.5 h-3.5 text-gray-400" />
-                    {subject.workspaceCount} Workspace(s)
+                    {subject.workspaceCount} {subject.workspaceCount === 1 ? 'Workspace' : 'Workspaces'}
                   </div>
                 </button>
               ))}
@@ -1163,6 +1386,7 @@ const SubjectDashboard: React.FC = () => {
           )}
         </div>
         )}
+        </div>
       </main>
 
       <footer className="bg-white border-t border-gray-200 px-4 sm:px-6 py-3 shrink-0">
@@ -1177,7 +1401,7 @@ const SubjectDashboard: React.FC = () => {
         <div className="fixed inset-0 z-[99999] flex items-center justify-center bg-black/50 backdrop-blur-sm">
           <div className="bg-white p-6 rounded-xl shadow-xl flex flex-col items-center gap-4">
             <Loader2 className="w-8 h-8 animate-spin text-teal-600" />
-            <p className="text-sm font-medium text-gray-600">Exporting data...</p>
+            <p className="text-sm font-medium text-gray-600">Exporting results...</p>
           </div>
         </div>
       )}

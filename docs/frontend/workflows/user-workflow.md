@@ -105,7 +105,7 @@ Backend dependency: OCR itself is not triggered by the frontend in this chain. T
 
 Choose **Audio** in the Upload Mode toggle and attach one MP3/WAV per question. Chain: `create-workspace (standardCount 1)` → `save-candidate-info` → `POST ${API_BASE}/upload-audios` → `candidate-process-data` (rows shown) → background `POST ${API_BASE}/transcribe-audio`. **Nothing is called after transcribe-audio.**
 
-Choosing **Video** instead follows the same chain through the upload and first `candidate-process-data`, but the background step differs: `transcribe-audio` leaves the saved record's OCR text empty for video, so each uploaded video is transcribed directly against `POST ${VITE_VIDEO_TRANSCRIBE_API_BASE}/transcribe` (a local transcription service, `http://127.0.0.1:8002/v1/transcribe` by default — not a public host), the resulting text is assembled into `ocr_extracted_text`, saved via `POST ${API_BASE}/save-ocr-data`, and the candidate rows are reloaded again so the transcript appears.
+Choosing **Video** instead follows the same chain through the upload and first `candidate-process-data`, but the background step differs: `transcribe-audio` leaves the saved record's OCR text empty for video, so each uploaded video is transcribed directly against `POST ${API_BASE}/transcribe-upload` (the same Python API as `upload-pngs`, i.e. `VITE_ICMEPRODUCT_API_BASE` — there is no separate transcription service), the resulting text is assembled into `ocr_extracted_text`, saved via `POST ${API_BASE}/save-ocr-data`, and the candidate rows are reloaded again so the transcript appears.
 
 ### 5e. Evaluation only
 
@@ -115,7 +115,7 @@ Choosing **Video** instead follows the same chain through the upload and first `
 
 Workspace name + candidate name + 1–3 images → **Create & Extract**: `create-workspace` (subject `generic`) → `save-candidate-info` → `upload-pngs` → `POST <VITE_AIAPPS_API_BASE>/AITranscription/extract` once per image (`runExtraction`) → `save-ocr-data` with the transcription results under question `"1"`. **recalculate-standards is skipped.** Then `candidate-process-data` and polling.
 
-With **Video** chosen instead of Image, the same flow uploads via `upload-audios` and then transcribes each file directly against `POST ${VITE_VIDEO_TRANSCRIBE_API_BASE}/transcribe` (a local service, not `AITranscription/extract` and not a public host), builds `ocr_extracted_text["1"]` from the returned text, and saves it with `save-ocr-data` the same way — `recalculate-standards` is skipped here too.
+With **Video** chosen instead of Image, the same flow uploads via `upload-audios` and then transcribes each file directly against `POST ${API_BASE}/transcribe-upload` (the Python API, not `AITranscription/extract`), builds `ocr_extracted_text["1"]` from the returned text, and saves it with `save-ocr-data` the same way — `recalculate-standards` is skipped here too.
 
 ### 5g. Upload Additional Files (inside a workspace)
 

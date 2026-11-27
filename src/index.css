@@ -461,3 +461,31 @@ All colors MUST be HSL.
 .hover\:text-accent-foreground:hover {  
     color: #000 !important;
 }
+/* Vector arrows in OCR text (src/lib/mathText.tsx). The OCR writes "a⃗" with
+   U+20D7, which most UI fonts cannot draw (it showed as "a▯"); the arrow is
+   drawn here instead, over the letters, in any font. */
+@layer components {
+  .ocr-vec {
+    position: relative;
+    display: inline-block;
+    padding-top: 0.32em;
+    line-height: 1;
+  }
+  .ocr-vec::before {
+    content: "";
+    position: absolute;
+    left: 0.08em;
+    right: 0.18em;
+    top: 0.14em;
+    border-top: 0.08em solid currentColor;
+  }
+  .ocr-vec::after {
+    content: "";
+    position: absolute;
+    right: 0.03em;
+    top: 0.04em;
+    border-left: 0.26em solid currentColor;
+    border-top: 0.13em solid transparent;
+    border-bottom: 0.13em solid transparent;
+  }
+}

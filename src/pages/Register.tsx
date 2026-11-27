@@ -9,9 +9,10 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { AlertCircle, CheckCircle2, Eye, EyeOff, Sparkles } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { registerUser, loginUser } from "@/api";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Check, X } from "lucide-react";
 import { set } from "date-fns";
+import { CUST_CODE } from "@/lib/customer";
 
 const Register = () => {
   const navigate = useNavigate();
@@ -58,13 +59,13 @@ const Register = () => {
     general: ""
   });
 
-  // Customer & Organization dropdowns — defaults to ICME; replace with API data later
+  // Customer & Organization dropdowns — defaults to CUST_CODE (VITE_CUST_CODE); replace with API data later
   const CUSTOMERS = [
-    { id: 'ICME', label: 'ICME' },
+    { id: CUST_CODE, label: CUST_CODE },
     // TODO: fetch from API and replace this list
   ];
   const ORGANIZATIONS: Record<string, { id: string; label: string }[]> = {
-    ICME: [
+    [CUST_CODE]: [
       { id: 'ICME', label: 'ICME' },
       // TODO: fetch from API and replace this list
     ],
@@ -161,87 +162,87 @@ const Register = () => {
     let hasErrors = false;
 
     if (!formData.firstName.trim()) {
-      newErrors.firstName = "First name is required";
+      newErrors.firstName = "Enter your first name.";
       hasErrors = true;
     } else if (formData.firstName.length > 60) {
-      newErrors.firstName = "First name must be at most 60 characters";
+      newErrors.firstName = "First name must be 60 characters or fewer.";
       hasErrors = true;
     } else if (!/^[A-Za-z\s]+$/.test(formData.firstName)) {
-      newErrors.firstName = "Only letters allowed";
+      newErrors.firstName = "Use letters and spaces only.";
       hasErrors = true;
     }
     if (formData.lastName && formData.lastName.length > 60) {
-      newErrors.lastName = "Last name must be at most 60 characters";
+      newErrors.lastName = "Last name must be 60 characters or fewer.";
       hasErrors = true;
     }
     if (formData.email.trim() && !fieldValidation.email) {
-      newErrors.email = 'Enter a valid email address (local ≤60 chars, TLD ≤5 chars)';
+      newErrors.email = 'Enter a valid email address, e.g., name@example.com.';
       hasErrors = true;
     }
     if (!formData.username.trim()) {
-      newErrors.username = "Username is required";
+      newErrors.username = "Enter a username.";
       hasErrors = true;
     } else if (formData.username.length < 4) {
-      newErrors.username = "Username must be at least 4 characters";
+      newErrors.username = "Username must be at least 4 characters.";
       hasErrors = true;
     } else if (!/^[A-Za-z0-9]+$/.test(formData.username)) {
-      newErrors.username = "Username must be alphanumeric";
+      newErrors.username = "Username can contain only letters and numbers.";
       hasErrors = true;
     }
     if (!formData.password.trim()) {
-      newErrors.password = "Password is required";
+      newErrors.password = "Enter a password.";
       hasErrors = true;
     } else if (formData.password.length > 60) {
-      newErrors.password = "Password must be at most 60 characters";
+      newErrors.password = "Password must be 60 characters or fewer.";
       hasErrors = true;
     } else if (!fieldValidation.password) {
-      newErrors.password = "Password must include upper, lower, number, and special character";
+      newErrors.password = "Password must be at least 6 characters and include an uppercase letter, a lowercase letter, a number, and a special character.";
       hasErrors = true;
     }
     if (!formData.confirmPassword.trim()) {
-      newErrors.confirmPassword = "Confirm your password";
+      newErrors.confirmPassword = "Confirm your password.";
       hasErrors = true;
     } else if (formData.password !== formData.confirmPassword) {
-      newErrors.confirmPassword = "Passwords do not match";
+      newErrors.confirmPassword = "Passwords do not match.";
       hasErrors = true;
     } else if (formData.confirmPassword.length > 60) {
-      newErrors.confirmPassword = "Confirm password must be at most 60 characters";
+      newErrors.confirmPassword = "Password confirmation must be 60 characters or fewer.";
       hasErrors = true;
     }
     if (!formData.organizationName.trim()) {
-      newErrors.organizationName = "Organization name is required";
+      newErrors.organizationName = "Enter an organization name.";
       hasErrors = true;
     }
     if (formData.organizationName && formData.organizationName.length > 60) {
-      newErrors.organizationName = "Organization name must be at most 60 characters";
+      newErrors.organizationName = "Organization name must be 60 characters or fewer.";
       hasErrors = true;
     }
     if (!formData.activationDateFrom) {
-      newErrors.activationDateFrom = "Activation from date is required";
+      newErrors.activationDateFrom = "Select an activation start date.";
       hasErrors = true;
     }
     if (!formData.activationDateTo) {
-      newErrors.activationDateTo = "Activation to date is required";
+      newErrors.activationDateTo = "Select an activation end date.";
       hasErrors = true;
     }
     if (formData.activationDateFrom && formData.activationDateTo) {
       if (new Date(formData.activationDateFrom) > new Date(formData.activationDateTo)) {
-        newErrors.activationDateFrom = "From date cannot be after To date";
+        newErrors.activationDateFrom = "Start date must be on or before the end date.";
         hasErrors = true;
       }
     }
     
     if (!selectedCustomer) {
-      newErrors.customer = "Customer is required";
+      newErrors.customer = "Select a customer.";
       hasErrors = true;
     }
     
     if (!selectedOrg) {
-      newErrors.organization = "Organization is required";
+      newErrors.organization = "Select an organization.";
       hasErrors = true;
     }
     if (!formData.acceptTerms) {
-      newErrors.general = "Accept the terms to continue";
+      newErrors.general = "Accept the End User License Agreement to continue.";
       hasErrors = true;
     }
 
@@ -249,7 +250,7 @@ const Register = () => {
     if (formData.contactNumber && formData.contactNumber.trim()) {
       const phoneRegex = /^\+?\d{10,12}$/;
       if (!phoneRegex.test(formData.contactNumber.trim())) {
-        newErrors.contactNumber = 'Contact number must be 10–12 digits (optional leading +)';
+        newErrors.contactNumber = 'Contact number must be 10–12 digits, with an optional leading +.';
         hasErrors = true;
       }
     }
@@ -339,7 +340,7 @@ const Register = () => {
               // Email sent successfully
               
               setShowSaveAllDialog(true);
-              setSaveAllDialogMessage("Registration successful. A secure login link has been sent to your email to validate your logins.");
+              setSaveAllDialogMessage("Registration successful. A secure sign-in link has been sent to your email address to verify your account.");
               setSaveAllDialogType("success");
               //alert("Email sent successfully. Please check your inbox.");
 
@@ -391,17 +392,17 @@ const Register = () => {
         });
         return;
       } else if (response.status === 'FL001') {
-        setErrors(prev => ({ ...prev, general: 'User already exists.' }));
+        setErrors(prev => ({ ...prev, general: 'A user with these details already exists.' }));
       } else if (response.status === 'O001') {
-        setErrors(prev => ({ ...prev, general: 'Organization already exists.' }));
+        setErrors(prev => ({ ...prev, general: 'This organization already exists.' }));
       } else if (response.status === 'LO001') {
-        setErrors(prev => ({ ...prev, general: 'The User Name already exists.' }));
+        setErrors(prev => ({ ...prev, general: 'This username is already in use.' }));
       } else if (response.status === 'EM001') {
-        setErrors(prev => ({ ...prev, general: 'The Email already exists.' }));
+        setErrors(prev => ({ ...prev, general: 'This email address is already registered.' }));
       } else if (errorMsg) {
         setErrors(prev => ({ ...prev, general: errorMsg }));
       } else {
-        setErrors(prev => ({ ...prev, general: 'User registration failed' }));
+        setErrors(prev => ({ ...prev, general: 'Unable to complete registration. Please try again.' }));
       }
     } catch (error: any) {
       // Robust error extraction for various error shapes (Axios, fetch, etc.)
@@ -411,13 +412,13 @@ const Register = () => {
       let errorMsg = "Registration failed";
       const status = error?.response?.data?.status;
       if (status === 'FL001') {
-        errorMsg = 'User already exists.';
+        errorMsg = 'A user with these details already exists.';
       } else if (status === 'O001') {
-        errorMsg = 'Organization already exists.';
+        errorMsg = 'This organization already exists.';
       } else if (status === 'LO001') {
-        errorMsg = 'The User Name already exists.';
+        errorMsg = 'This username is already in use.';
       } else if (status === 'EM001') {
-        errorMsg = 'The Email already exists.';
+        errorMsg = 'This email address is already registered.';
       } else if (error?.response?.data?.message) {
         errorMsg = error.response.data.message;
       } else if (error?.message) {
@@ -432,7 +433,7 @@ const Register = () => {
         (errorMsg === "Registration failed" || errorMsg === "{}" || errorMsg === "[object Object]") &&
         error && typeof error === 'object' && Object.keys(error).length === 0
       ) {
-        errorMsg = "Registration failed. Please check your details or try a different email/username.";
+        errorMsg = "Unable to complete registration. Check your details, or try a different email address or username.";
       }
       setErrors(prev => ({ ...prev, general: errorMsg }));
     }
@@ -533,11 +534,11 @@ const Register = () => {
                       onClick={() => navigate('/')}
                       className="text-primary hover:text-primary/80 font-medium transition-colors underline"
                     >
-                      Sign in
+                      Sign In
                     </button>
                   </div>
                   <h2 className="text-3xl font-bold text-gray-900 mb-2">Create Account</h2>
-                  <p className="text-gray-600">Join the AI-powered platform</p>
+                  <p className="text-gray-600">Join the AI-powered platform.</p>
                 </div>
 
                 {/* Simple Registration Form */}
@@ -555,7 +556,7 @@ const Register = () => {
                   <div className="grid grid-cols-2 gap-4">
                     <div>
                       <Input
-                        placeholder="First Name *"
+                        placeholder="First name *"
                         value={formData.firstName}
                         onChange={(e) => handleInputChange('firstName', e.target.value)}
                         className={`h-12 border-gray-200 bg-white/80 focus:border-primary focus:ring-primary/20 transition-all duration-200 ${errors.firstName ? 'border-red-300 focus:border-red-500 focus:ring-red-200' :
@@ -570,7 +571,7 @@ const Register = () => {
                       )}
                     </div>
                     <Input
-                      placeholder="Last Name"
+                      placeholder="Last name"
                       value={formData.lastName}
                       onChange={(e) => handleInputChange('lastName', e.target.value)}
                       className="h-12 border-gray-200 bg-white/80 focus:border-primary focus:ring-primary/20 transition-all duration-200"
@@ -580,7 +581,7 @@ const Register = () => {
                   <div>
                     <Input
                       type="email"
-                      placeholder="Email Address *"
+                      placeholder="Email address *"
                       value={formData.email}
                       onChange={(e) => handleInputChange('email', e.target.value)}
                       className={`h-12 border-gray-200 bg-white/80 focus:border-primary focus:ring-primary/20 transition-all duration-200 ${errors.email ? 'border-red-300 focus:border-red-500 focus:ring-red-200' :
@@ -632,7 +633,7 @@ const Register = () => {
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
-                      title={showPassword ? "Hide" : "Show"}
+                      title={showPassword ? "Hide password" : "Show password"}
                       className="absolute right-4 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-primary transition-colors"
                     >
                       {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
@@ -655,7 +656,7 @@ const Register = () => {
                   <div className="relative">
                     <Input
                       type={showPassword ? "text" : "password"}
-                      placeholder="Confirm Password *"
+                      placeholder="Confirm password *"
                       value={formData.confirmPassword}
                       onChange={(e) => handleInputChange('confirmPassword', e.target.value)}
                       maxLength={60}
@@ -666,7 +667,7 @@ const Register = () => {
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
-                      title={showPassword ? "Hide" : "Show"}
+                      title={showPassword ? "Hide password" : "Show password"}
                       className="absolute right-4 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-primary transition-colors"
                     >
                       {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
@@ -689,7 +690,7 @@ const Register = () => {
                   <div>
                     <Input
                       type="tel"
-                      placeholder="Contact Number"
+                      placeholder="Contact number"
                       value={formData.contactNumber}
                       onChange={(e) => handleInputChange('contactNumber', e.target.value)}
                       className={`h-12 border-gray-200 bg-white/80 focus:border-primary focus:ring-primary/20 transition-all duration-200 ${errors.contactNumber ? 'border-red-300 focus:border-red-500 focus:ring-red-200' :
@@ -715,7 +716,7 @@ const Register = () => {
                     <div>
                       <Input
                         type="text"
-                        placeholder="Activation From"
+                        placeholder="Activation from *"
                         onFocus={(e) => (e.target.type = "date")}
                         onBlur={(e) => { if (!e.target.value) e.target.type = "text"; }}
                         value={formData.activationDateFrom}
@@ -735,7 +736,7 @@ const Register = () => {
                     <div>
                       <Input
                         type="text"
-                        placeholder="Activation To"
+                        placeholder="Activation to *"
                         onFocus={(e) => (e.target.type = "date")}
                         onBlur={(e) => { if (!e.target.value) e.target.type = "text"; }}
                         value={formData.activationDateTo}
@@ -766,7 +767,7 @@ const Register = () => {
                       }}
                       className={`w-full h-12 px-3 border border-gray-200 rounded-md bg-white/80 text-sm focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all duration-200 cursor-pointer ${selectedCustomer === '' ? 'text-gray-500' : 'text-gray-900'}`}
                     >
-                      <option value="" disabled>Select Customer *</option>
+                      <option value="" disabled>Select customer *</option>
                       {CUSTOMERS.map(c => (
                         <option key={c.id} value={c.id} className="text-gray-900">{c.label}</option>
                       ))}
@@ -789,7 +790,7 @@ const Register = () => {
                       }}
                       className={`w-full h-12 px-3 border border-gray-200 rounded-md bg-white/80 text-sm focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all duration-200 cursor-pointer ${selectedOrg === '' ? 'text-gray-500' : 'text-gray-900'}`}
                     >
-                      <option value="" disabled>Select Organization *</option>
+                      <option value="" disabled>Select organization *</option>
                       {(ORGANIZATIONS[selectedCustomer] || []).map(o => (
                         <option key={o.id} value={o.id} className="text-gray-900">{o.label}</option>
                       ))}
@@ -844,11 +845,11 @@ const Register = () => {
                     </div>
                     <div>
                       <DialogTitle className="text-lg font-semibold text-gray-900">
-                        {saveAllDialogType === "success" ? "Save Successful!" : "Save Failed"}
+                        {saveAllDialogType === "success" ? "Registration Successful" : "Unable to Send Email"}
                       </DialogTitle>
-                      <p className="text-sm text-gray-500 mt-1">
+                      <DialogDescription className="text-sm text-gray-500 mt-1">
                         {saveAllDialogMessage}
-                      </p>
+                      </DialogDescription>
                     </div>
                   </div>
                 </DialogHeader>
@@ -872,7 +873,7 @@ const Register = () => {
             <div className="mt-8 text-center space-y-2">
               <div className="flex items-center justify-center space-x-2 text-xs text-gray-500">
                 <Sparkles className="w-3 h-3" />
-                <span className="flex items-center gap-1">Powered By:
+                <span className="flex items-center gap-1">Powered by
                   <img
                     src="/lovable-uploads/b5b0f5a8-9552-4635-8c44-d5e6f994179c.png"
                     alt="AI-Levate"
